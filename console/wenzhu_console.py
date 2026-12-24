@@ -66,6 +66,16 @@ def rr(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float, r: float, 
     return canvas.create_polygon(pts, smooth=True, **kw)
 
 
+def capsule(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float, fill: str, outline: str = ""):
+    """实心胶囊：左右各一个整圆 + 中间一个矩形。半径固定为高度的一半，出来就是长圆形。"""
+    h = y2 - y1
+    r = h / 2
+    out = fill if not outline else outline
+    canvas.create_oval(x1, y1, x1 + h, y2, fill=fill, outline=out)
+    canvas.create_oval(x2 - h, y1, x2, y2, fill=fill, outline=out)
+    canvas.create_rectangle(x1 + r, y1, x2 - r, y2, fill=fill, outline=out)
+
+
 class Chip(tk.Frame):
     """深色条上的状态胶囊：一个小圆点 + 一行字。"""
 
@@ -87,7 +97,7 @@ class Chip(tk.Frame):
         w = pad + 7 + 9 + tw + pad
         cv.configure(width=w, height=h)
         cv.delete("all")
-        rr(cv, 0, 0, w - 1, h - 1, 15, fill=self._bg, outline="")
+        capsule(cv, 0, 0, w - 1, h - 1, self._bg)
         cv.create_oval(pad - 1, h / 2 - 3.5, pad + 6, h / 2 + 3.5, fill=self._dot, outline="")
         cv.create_text(pad + 13, h / 2, text=self._text, anchor="w", font=FONT_S, fill=self._fg)
 
@@ -171,7 +181,7 @@ class PillButton(tk.Canvas):
         w = max(need, cv.winfo_width())
         cv.delete("all")
         col = self._colors()
-        rr(cv, 0, 0, w - 1, h - 1, (h - 1) / 2, fill=col["fill"], outline="")
+        capsule(cv, 0, 0, w - 1, h - 1, col["fill"])
         cv.create_text(w / 2, h / 2, text=self._text, font=self._font, fill=col["fg"])
 
     # ---- 交互 ----
