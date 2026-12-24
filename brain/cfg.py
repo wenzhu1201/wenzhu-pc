@@ -24,6 +24,10 @@ _DEFAULT = {
         "max_steps": 8,
         "timeout": 180,
         "keep_alive": "30m",
+        # 除了本机，还想让头显里能选别的机器上的 ollama，就在这里加，例如
+        # [{"label": "3080Ti", "base_url": "http://192.168.31.11:11434"}]
+        # 不给就只列本机——别人的电脑上装的模型和我们无关，扫的是他自己那台。
+        "ollama_hosts": [],
     },
     "asr": {
         "enabled": True,

@@ -381,7 +381,20 @@ async def api_models():
 
 
 # ---------------------------- 模型选择（本地/云端） -------------------------- #
-OLLAMA_HOSTS = [("本机", "http://127.0.0.1:11434"), ("3080Ti", "http://192.168.31.11:11434")]
+def _ollama_hosts() -> list[tuple[str, str]]:
+    """本机永远在；别的机器是这台电脑的主人在 config.json 里自己加进去的。
+
+    绝不写死某台机器的 IP——换了人装，他那台电脑上只有他自己那几个 ollama 模型。
+    """
+    out = [("本机", "http://127.0.0.1:11434")]
+    for h in (CFG.get("llm", {}).get("ollama_hosts") or []):
+        if not isinstance(h, dict):
+            continue
+        url = str(h.get("base_url") or "").strip().rstrip("/")
+        if not url or any(url == u for _lb, u in out):
+            continue
+        out.append((str(h.get("label") or url).strip() or url, url))
+    return out
 
 CLOUD_PRESETS = [
     {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
@@ -454,14 +467,14 @@ async def _after_switch() -> None:
 @app.get("/api/llm")
 async def api_llm():
     return {"ok": True, "current": _cur_llm(), "cloud_presets": CLOUD_PRESETS,
-            "ollama_hosts": [{"label": lb, "base_url": u} for lb, u in OLLAMA_HOSTS]}
+            "ollama_hosts": [{"label": lb, "base_url": u} for lb, u in _ollama_hosts()]}
 
 
 @app.get("/api/llm/scan")
 async def api_llm_scan():
     """扫两台机器上现成的 ollama 模型。"""
     out = []
-    for label, url in OLLAMA_HOSTS:
+    for label, url in _ollama_hosts():
         info = {"label": label, "base_url": url, "models": [], "ok": False, "error": ""}
         try:
             async with httpx.AsyncClient(timeout=5) as cli:
@@ -519,15 +532,42 @@ async def api_llm_apply(req: Request, skip_probe: int = 0):
 
 
 # ------------------------------- 语音识别 -------------------------------- #
-ASR_OPTIONS = [
-    {"backend": "whisper", "model": "", "kind": "local",
-     "label": "faster-whisper small（有显卡就用显卡，没有自动退 CPU）"},
-    {"backend": "qwen", "model": "0.6B", "kind": "local",
-     "label": "千问 Qwen3-ASR-0.6B（本机显卡，热起来约 0.8 秒）"},
-    {"backend": "qwen", "model": "1.7B", "kind": "local",
-     "label": "千问 Qwen3-ASR-1.7B（本机显卡，更准一点，慢一点）"},
-]
-CLOUD_OPTIONS = [dict(p, kind="cloud") for p in asr.CLOUD_PRESETS]
+def _asr_options() -> list[dict]:
+    """这台电脑上真能用的几档识别——别人的电脑上有什么就列什么，不写死。
+
+    - whisper 一直在（装在文竹自己的运行环境里）
+    - 千问只有权重目录和解释器都在才列
+    - 用户自己指的模型文件夹，按当前配置额外列一条「自定义」
+    - 云端只有填过 Key 才列
+    """
+    c = CFG["asr"]
+    opts = [{"backend": "whisper", "model": "", "kind": "local",
+             "label": "faster-whisper small（有显卡就用显卡，没有自动退 CPU）"}]
+
+    py_ok = asr.qwen_py().is_file()
+    for key in ("0.6B", "1.7B"):
+        d = pathlib.Path(asr.QWEN_MODELS.get(key, ""))
+        if py_ok and d.is_dir():
+            label = ("千问 Qwen3-ASR-0.6B（本机显卡，热起来约 0.8 秒）" if key == "0.6B"
+                     else "千问 Qwen3-ASR-1.7B（本机显卡，更准一点，慢一点）")
+            opts.append({"backend": "qwen", "model": key, "kind": "local", "label": label})
+
+    # 用户自己挑的模型（不是预置名，而是他自己磁盘上某个文件夹）
+    cur_w = str(c.get("model") or "")
+    if asr._looks_like_path(cur_w):
+        opts.append({"backend": "whisper", "model": cur_w, "kind": "local",
+                     "label": "自定义 whisper：" + pathlib.Path(cur_w).name})
+    cur_q = str(c.get("qwen_model") or "")
+    if asr._looks_like_path(cur_q):
+        opts.append({"backend": "qwen", "model": cur_q, "kind": "local",
+                     "label": "自定义千问：" + pathlib.Path(cur_q).name})
+
+    cc = asr.cloud_cfg()
+    if cc["api_key"] and cc["base_url"] and cc["model"]:
+        opts.append({"backend": "cloud", "model": cc["model"], "kind": "cloud",
+                     "base_url": cc["base_url"],
+                     "label": "云端识别：" + cc["model"]})
+    return opts
 
 
 def _cur_asr() -> dict:
@@ -539,7 +579,7 @@ def _cur_asr() -> dict:
         cur["label"] = f"云端接口：{name}"
         return cur
     if not st.get("custom"):
-        for opt in ASR_OPTIONS:
+        for opt in _asr_options():
             if opt["backend"] == cur["backend"] and (opt["backend"] == "whisper"
                                                      or (opt["model"] or "") == (cur["model"] or "")):
                 cur["label"] = opt["label"]
@@ -553,8 +593,8 @@ def _cur_asr() -> dict:
 @app.get("/api/asr")
 async def api_asr():
     cc = asr.cloud_cfg()
-    return {"ok": True, "current": _cur_asr(), "options": ASR_OPTIONS,
-            "cloud_presets": CLOUD_OPTIONS,
+    return {"ok": True, "current": _cur_asr(), "options": _asr_options(),
+            "cloud_presets": [dict(p, kind="cloud") for p in asr.CLOUD_PRESETS],
             "cloud": {"base_url": cc["base_url"], "model": cc["model"],
                       "key_hint": asr.key_hint(cc["api_key"]), "has_key": bool(cc["api_key"])},
             "defaults": {"whisper_python": "", "qwen_python": asr.DEFAULT_QWEN_PY,
