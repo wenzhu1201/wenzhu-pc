@@ -31,6 +31,7 @@ import httpx
 
 import asr
 import tts
+import tts_svc
 from cfg import CFG, load_notes, save as save_cfg
 from llm import LLMClient, LLMError
 from tools import TOOLS, Dispatcher, SHOTS
@@ -331,7 +332,7 @@ app.mount("/recs", StaticFiles(directory=str(_RECS)), name="recs")
 @app.get("/api/state")
 async def api_state():
     return {"ok": True, "model": CFG["llm"]["model"], "pcs": hub.describe(),
-            "asr": asr.status(), "uptime": int(time.time() - START)}
+            "asr": asr.status(), "tts": tts_svc.info(), "uptime": int(time.time() - START)}
 
 
 @app.post("/api/shutdown")
@@ -682,6 +683,80 @@ async def api_asr_test(request: Request):
                             status_code=500)
     return {"ok": True, "text": text, "ms": int((time.time() - t0) * 1000),
             "backend": asr.status()}
+
+
+# ---------------------------- 念白：接上用户自己的 GPT-SoVITS ------------------ #
+@app.get("/api/tts")
+async def api_tts():
+    """当前用什么声音、服务通没通、参考干音是哪一段。"""
+    return {"ok": True, "current": tts_svc.info(),
+            "hint": "音源是随软件带的干音，换谁的电脑都是这个声音；GPT-SoVITS 装在哪点「自动检测」找。"}
+
+
+@app.get("/api/tts/detect")
+async def api_tts_detect():
+    """先看 9880 通不通，再扫本机常见目录里的 api_v2.py。"""
+    return {"ok": True, **await asyncio.to_thread(tts_svc.detect)}
+
+
+@app.post("/api/tts/probe")
+async def api_tts_probe(req: Request):
+    """真让它念一句，确认不是只有端口开着。"""
+    body = await req.json()
+    url = (body.get("base_url") or "").strip() or None
+    return {"ok": True, "probe": await asyncio.to_thread(tts_svc.probe, url)}
+
+
+@app.post("/api/tts/start")
+async def api_tts_start(req: Request):
+    """用对方那份 GPT-SoVITS 自带的 python 把 api_v2.py 拉起来（等端口就绪）。"""
+    body = await req.json()
+    d = (body.get("dir") or "").strip()
+    if not d:
+        return JSONResponse({"ok": False, "error": "要先填 GPT-SoVITS 的文件夹"}, status_code=400)
+    res = await asyncio.to_thread(tts_svc.start, d)
+    if res.get("ok"):
+        tts_svc.save(dir_path=d)
+        try:
+            save_cfg()
+        except Exception:
+            pass
+    return {"ok": bool(res.get("ok")), **res}
+
+
+@app.post("/api/tts")
+async def api_tts_apply(req: Request):
+    """保存：音色来源（gptsovits / edge）、服务地址、目录。"""
+    body = await req.json()
+    try:
+        cur = tts_svc.save(base_url_=body.get("base_url"),
+                           dir_path=body.get("dir"),
+                           provider=(body.get("provider") or "").strip() or None,
+                           prompt_text_=body.get("prompt_text"),
+                           ref_audio=body.get("ref_audio"))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    try:
+        save_cfg()
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": f"写 config.json 失败：{exc}"}, status_code=500)
+    await push_clients({"type": "tts_changed", "provider": cur["provider"]})
+    return {"ok": True, "current": cur}
+
+
+@app.post("/api/tts/preview")
+async def api_tts_preview(req: Request):
+    """试听：合成一句短的，直接回 wav，让用户当场听是不是他的声音。"""
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    text = (body.get("text") or "你好，我是文竹。今天想让我帮你做点什么？").strip()[:120]
+    data, mime = await tts.speak(text)
+    if not data:
+        return JSONResponse({"ok": False, "error": "没出声音（服务没起来，或者参考干音不对）"},
+                            status_code=500)
+    return Response(content=data, media_type=mime)
 
 
 @app.post("/api/chat")

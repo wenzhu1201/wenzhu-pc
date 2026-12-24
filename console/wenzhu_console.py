@@ -19,6 +19,7 @@ import queue
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -343,6 +344,19 @@ def http_json(path: str, body: dict | None = None, timeout: float = 20.0) -> dic
         return {"ok": False, "error": f"HTTP {exc.code}: {raw[:300]}"}
 
 
+def http_bytes(path: str, body: dict | None = None, timeout: float = 120.0) -> bytes:
+    """要拿音频流（试听）时用：只回原始字节，不当 JSON 解。"""
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    req = urllib.request.Request(BASE + path, data=data, headers=headers,
+                                 method="POST" if body is not None else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
 def port_open(host: str = "127.0.0.1", port: int = PORT, timeout: float = 0.6) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -606,8 +620,8 @@ class App:
         tabs.pack(fill="x", pady=(0, 10))
         self.tab_btns: dict[str, PillButton] = {}
         for key, label in (("local", "本机 / 3080Ti"), ("cloud", "云端 / 自定义 OpenAI"),
-                           ("asr", "语音识别")):
-            p = btn(tabs, label, style="Ghost.TButton", padx=14, height=30,
+                           ("asr", "语音识别"), ("tts", "语音合成 · 声音")):
+            p = btn(tabs, label, style="Ghost.TButton", padx=12, height=30,
                     command=lambda k=key: self._select_tab(k))
             p.pack(side="left", padx=(0, 6))
             self.tab_btns[key] = p
@@ -755,9 +769,57 @@ class App:
         self.asr_map: dict[str, tuple[str, str]] = {}
         self.asr_found: list[dict] = []
         self.asr_cloud_presets: dict[str, dict] = {}
+
+        # ---- 语音合成（念白用谁的声音） ----
+        tab4 = tk.Frame(holder, bg=CARD)
+        self.tab_bodies["tts"] = tab4
+        self.tts_info: dict = {}
+
+        self.lbl_tts_state = tk.Label(tab4, text="当前念白：—", bg=CARD, fg=TXT, font=FONT_S,
+                                      wraplength=520, justify="left")
+        self.lbl_tts_state.pack(anchor="w", pady=(8, 4))
+
+        f1 = tk.Frame(tab4, bg=CARD)
+        f1.pack(fill="x", pady=(2, 2))
+        tk.Label(f1, text="服务地址", bg=CARD, fg=SUB, font=FONT_S).pack(side="left")
+        self.ent_tts_base = ttk.Entry(f1, font=FONT_S)
+        self.ent_tts_base.pack(side="left", fill="x", expand=True, padx=(8, 0))
+
+        f2 = tk.Frame(tab4, bg=CARD)
+        f2.pack(fill="x", pady=(3, 2))
+        tk.Label(f2, text="它的目录", bg=CARD, fg=SUB, font=FONT_S).pack(side="left")
+        self.ent_tts_dir = ttk.Entry(f2, font=FONT_S)
+        self.ent_tts_dir.pack(side="left", fill="x", expand=True, padx=(8, 0))
+
+        # 注意：先 pack 右边的按钮，再 pack 会 expand 的标签，否则标签把按钮挤掉、两个叠在一起
+        f3 = tk.Frame(tab4, bg=CARD)
+        f3.pack(fill="x", pady=(7, 0))
+        btn(f3, text="应用", style="Accent.TButton",
+            command=self.apply_tts).pack(side="right")
+        btn(f3, text="试听", style="Ghost.TButton",
+            command=self.tts_preview).pack(side="right", padx=(0, 6))
+        btn(f3, text="启动服务", style="Ghost.TButton",
+            command=self.tts_start).pack(side="right", padx=(0, 6))
+        btn(f3, text="选文件夹…", style="Ghost.TButton",
+            command=self._pick_tts_dir).pack(side="left", padx=(6, 0))
+        btn(f3, text="自动检测", style="Ghost.TButton",
+            command=self.tts_detect).pack(side="left")
+
+        f4 = tk.Frame(tab4, bg=CARD)
+        f4.pack(fill="x", pady=(5, 0))
+        btn(f4, text="改回默认声音", style="Ghost.TButton",
+            command=self.tts_use_edge).pack(side="right")
+        self.lbl_tts_hint = tk.Label(f4, text="", bg=CARD, fg=SUB, font=FONT_S,
+                                     wraplength=330, justify="left")
+        self.lbl_tts_hint.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        tab4.bind("<Configure>", lambda e: self.lbl_tts_hint.configure(
+            wraplength=max(140, e.width - 190)))
+
         self._select_tab("local")
         if os.environ.get("WZ_ASR_MODE") == "cloud":     # 只给截图/自测用
             self._set_asr_mode("cloud")
+        if os.environ.get("WZ_TAB") == "tts":
+            self._select_tab("tts")
 
     def _build_quick(self, parent) -> None:
         card = self._card(parent, "快捷试一下（点一下就等于对它说话）")
@@ -1049,9 +1111,9 @@ class App:
     # ---- 云端 / 自定义 ----
     def _select_tab(self, idx) -> None:
         """切标签页（0/1/2 或 local/cloud/asr）；WZ_TAB=cloud|asr 可强制停在某一页截图。"""
-        key = {0: "local", 1: "cloud", 2: "asr"}.get(idx, idx)
-        key = {"cloud": "cloud", "asr": "asr", "local": "local"}.get(key, "local")
-        force = {"cloud": "cloud", "asr": "asr"}.get(os.environ.get("WZ_TAB") or "")
+        key = {0: "local", 1: "cloud", 2: "asr", 3: "tts"}.get(idx, idx)
+        key = {"cloud": "cloud", "asr": "asr", "tts": "tts", "local": "local"}.get(key, "local")
+        force = {"cloud": "cloud", "asr": "asr", "tts": "tts"}.get(os.environ.get("WZ_TAB") or "")
         if force:
             key = force
         if key == getattr(self, "_tab_now", ""):
@@ -1066,6 +1128,8 @@ class App:
         self._tab_now = key
         for k, p in getattr(self, "tab_btns", {}).items():
             p.set_kind("Dark" if k == key else "Ghost")
+        if key == "tts":
+            self.load_tts_info()
 
     def load_llm_info(self) -> None:
         def job():
@@ -1647,6 +1711,180 @@ class App:
             else:
                 msg = r.get("error") or "探针失败"
                 self.post(lambda: self.set_hint(f"{name} 不行：{msg}"[:160], BAD))
+        threading.Thread(target=job, daemon=True).start()
+
+    # ---------------------------- 语音合成（念白） ------------------------ #
+    def load_tts_info(self) -> None:
+        def job():
+            try:
+                info = http_json("/api/tts", timeout=8)
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.lbl_tts_hint.configure(text=f"读不到念白配置：{exc}"))
+                return
+            self.post(lambda: self._tts_info_ok(info))
+        threading.Thread(target=job, daemon=True).start()
+
+    def _tts_info_ok(self, info: dict) -> None:
+        cur = info.get("current") or {}
+        self.tts_info = cur
+        if not self.ent_tts_base.get():
+            self.ent_tts_base.insert(0, cur.get("base_url") or "http://127.0.0.1:9880")
+        if not self.ent_tts_dir.get() and cur.get("dir"):
+            self.ent_tts_dir.insert(0, cur.get("dir") or "")
+        self._tts_paint(cur)
+
+    def _tts_paint(self, cur: dict) -> None:
+        mine = (cur.get("mode") or "") == "gptsovits"
+        alive = bool(cur.get("running"))
+        if mine and alive:
+            state, color = "当前念白：你的声音（9880 已连上）", OK
+        elif mine:
+            state, color = "当前念白：你的声音（9880 没开，先用默认女声）", WARN
+        else:
+            state, color = "当前念白：默认女声（换谁的电脑都能出声）", SUB
+        self.lbl_tts_state.configure(text=state, fg=color)
+
+        ref = "随包干音" if cur.get("ref_is_bundled") else "它目录里的干音"
+        self.lbl_tts_hint.configure(
+            text=f"音源固定：{ref} {cur.get('ref_audio_mb') or 0} MB · 参考话 {(cur.get('prompt_text') or '')[:14]}…")
+
+    def _pick_tts_dir(self) -> None:
+        d = filedialog.askdirectory(title="选 GPT-SoVITS 的文件夹（里面有 api_v2.py）")
+        if d:
+            self.ent_tts_dir.delete(0, "end")
+            self.ent_tts_dir.insert(0, d)
+
+    def tts_detect(self) -> None:
+        if not self.brain_up:
+            self.set_hint("后台没在跑，先点「启动大脑」", BAD)
+            return
+        self.set_hint("正在找本机的 GPT-SoVITS…", WARN)
+
+        def job():
+            try:
+                r = http_json("/api/tts/detect", timeout=45)
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.set_hint(f"检测失败：{exc}"[:160], BAD))
+                return
+            self.post(lambda: self._tts_detect_ok(r))
+        threading.Thread(target=job, daemon=True).start()
+
+    def _tts_detect_ok(self, r: dict) -> None:
+        found = r.get("found") or []
+        alive = bool(r.get("port_open"))
+        if found:
+            sug = r.get("suggest") or found[0].get("path") or ""
+            self.ent_tts_dir.delete(0, "end")
+            self.ent_tts_dir.insert(0, sug)
+            names = "、".join((f.get("name") or "")[:22] for f in found[:3])
+            self.set_hint(f"找到 {len(found)} 个 GPT-SoVITS：{names}" + ("（9880 已在跑）" if alive else ""),
+                          OK)
+            self.lbl_tts_hint.configure(
+                text=f"已填目录：{sug} —— 直接点「启动服务」，起来后点「应用」和「试听」。")
+        elif alive:
+            self.set_hint("9880 已经在跑，服务是通的，点「应用」就行", OK)
+        else:
+            self.set_hint("没扫到 api_v2.py，点「选文件夹…」指到 GPT-SoVITS 根目录", WARN)
+            self.lbl_tts_hint.configure(
+                text="提示：目录里要有 api_v2.py；它下面的 runtime\\python.exe 用来启动服务。")
+
+    def tts_start(self) -> None:
+        d = self.ent_tts_dir.get().strip().strip('"')
+        if not d:
+            self.set_hint("先「自动检测」或「选文件夹…」", WARN)
+            return
+        if not self.brain_up:
+            self.set_hint("后台没在跑，先点「启动大脑」", BAD)
+            return
+        self.set_hint("正在拉起音色服务，第一次大约 1 分钟…", WARN)
+
+        def job():
+            try:
+                r = http_json("/api/tts/start", {"dir": d}, timeout=180)
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.set_hint(f"启动失败：{exc}"[:160], BAD))
+                return
+            if r.get("ok"):
+                self.post(lambda: (self.set_hint(
+                    "音色服务已就绪" + ("（本来就在跑）" if r.get("already") else
+                                     f"（{r.get('seconds')}s）"), OK), self.load_tts_info()))
+            else:
+                msg = r.get("detail") or r.get("error") or "起不来"
+                self.post(lambda: self.set_hint(f"启动失败：{msg}"[:200], BAD))
+        threading.Thread(target=job, daemon=True).start()
+
+    def apply_tts(self) -> None:
+        if not self.brain_up:
+            self.set_hint("后台没在跑，先点「启动大脑」", BAD)
+            return
+        body = {"provider": "gptsovits",
+                "base_url": self.ent_tts_base.get().strip() or "http://127.0.0.1:9880",
+                "dir": self.ent_tts_dir.get().strip()}
+        self.set_hint("正在保存并试一次…", WARN)
+
+        def job():
+            try:
+                r = http_json("/api/tts", body, timeout=20)
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.set_hint(f"保存失败：{exc}"[:160], BAD))
+                return
+            if not r.get("ok"):
+                msg = r.get("error") or "保存失败"
+                self.post(lambda: self.set_hint(str(msg)[:200], BAD))
+                return
+            p = {}
+            try:
+                p = http_json("/api/tts/probe", {"base_url": body["base_url"]}, timeout=120).get("probe") or {}
+            except Exception as exc:  # noqa: BLE001
+                p = {"ok": False, "detail": str(exc)[:150]}
+            self.post(lambda: (self._tts_info_ok({"current": r.get("current") or {}}),
+                               self.set_hint(("已切到你的声音，" + (p.get("detail") or "")) if p.get("ok")
+                                             else ("已保存；但服务念不出来：" + str(p.get("detail")))[:200],
+                                             OK if p.get("ok") else WARN)))
+        threading.Thread(target=job, daemon=True).start()
+
+    def tts_use_edge(self) -> None:
+        """不想折腾音色服务时的退路：切回系统默认女声，一定出得了声。"""
+        if not self.brain_up:
+            self.set_hint("后台没在跑，先点「启动大脑」", BAD)
+            return
+
+        def job():
+            try:
+                r = http_json("/api/tts", {"provider": "edge"}, timeout=15)
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.set_hint(f"切换失败：{exc}"[:160], BAD))
+                return
+            self.post(lambda: (self._tts_info_ok({"current": r.get("current") or {}}),
+                               self.set_hint("已改回默认女声", OK)))
+        threading.Thread(target=job, daemon=True).start()
+
+    def tts_preview(self) -> None:
+        """试听：让后台合成一句，落成临时 wav 直接播，不用打开播放器。"""
+        if not self.brain_up:
+            self.set_hint("后台没在跑，先点「启动大脑」", BAD)
+            return
+        self.set_hint("正在合成试听…", WARN)
+
+        def job():
+            try:
+                data = http_bytes("/api/tts/preview", {"text": "你好，我是文竹。今天想让我帮你做点什么？"})
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.set_hint(f"试听失败：{exc}"[:160], BAD))
+                return
+            try:
+                out = os.path.join(tempfile.gettempdir(), "文竹-试听.wav")
+                with open(out, "wb") as f:
+                    f.write(data)
+                if data[:4] == b"RIFF":
+                    import winsound
+                    winsound.PlaySound(out, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                    self.post(lambda: self.set_hint(f"正在播放试听（{len(data)//1024} KB）", OK))
+                else:                       # edge-tts 出的是 mp3，交给系统播放器
+                    os.startfile(out)
+                    self.post(lambda: self.set_hint("试听已保存并打开", OK))
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.set_hint(f"播放失败：{exc}"[:160], BAD))
         threading.Thread(target=job, daemon=True).start()
 
     # ---------------------------- 对话 ---------------------------------- #

@@ -11,6 +11,8 @@ import tempfile
 
 from cfg import CFG
 
+import tts_svc
+
 CACHE = pathlib.Path(__file__).resolve().parent / "tts_cache"
 CACHE.mkdir(exist_ok=True)
 
@@ -24,6 +26,9 @@ async def warmup() -> None:
     之后一句十来字只要 1 秒左右。所以开机就偷偷跑一句，别让用户替你等这 40 秒。
     """
     if (CFG["tts"].get("provider") or "edge").lower() != "gptsovits":
+        return
+    if not tts_svc.running():          # 服务没起就别干等 60 秒超时
+        print("[tts] GPT-SoVITS 9880 没开，这次先用默认声音（控制台「语音合成」页可一键拉起）")
         return
     import time
 
@@ -40,11 +45,14 @@ async def _gptsovits(text: str) -> tuple[bytes, str]:
 
     c = CFG["tts"].get("gptsovits") or {}
     base = (c.get("base_url") or "http://127.0.0.1:9880").rstrip("/")
+    if not tts_svc.running(base):
+        return b"", ""
+    # 参考干音：配置里那份没坏就用配置的，没有就用随包带的（换电脑也是同一个音源）
     payload = {
         "text": text,
         "text_lang": c.get("text_lang", "zh"),
-        "ref_audio_path": c.get("ref_audio_path", ""),
-        "prompt_text": c.get("prompt_text", ""),
+        "ref_audio_path": str(tts_svc.prompt_path()),
+        "prompt_text": tts_svc.prompt_text(),
         "prompt_lang": c.get("prompt_lang", "zh"),
         "text_split_method": c.get("text_split_method", "cut5"),
         "batch_size": 1,

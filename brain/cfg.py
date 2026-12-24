@@ -39,8 +39,15 @@ _DEFAULT = {
     },
     "tts": {
         "enabled": True,
+        "provider": "edge",           # edge（默认女声，谁都能出声）| gptsovits（接用户自己的 GPT-SoVITS）
         "voice": "zh-CN-XiaoxiaoNeural",
         "rate": "+8%",
+        "gptsovits": {
+            "base_url": "http://127.0.0.1:9880",
+            "dir": "",
+            "ref_audio_path": "",     # 留空就用随包的 voice/prompt.wav
+            "prompt_text": "",
+        },
     },
     "agent": {
         "name": "球球",
