@@ -380,7 +380,7 @@ async def api_models():
 
 
 # ---------------------------- 模型选择（本地/云端） -------------------------- #
-OLLAMA_HOSTS = [("本机", "http://127.0.0.1:11434"), ("局域网那台", "http://127.0.0.1:11434")]
+OLLAMA_HOSTS = [("本机", "http://127.0.0.1:11434"), ("3080Ti", "http://192.168.31.11:11434")]
 
 CLOUD_PRESETS = [
     {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
@@ -519,19 +519,28 @@ async def api_llm_apply(req: Request, skip_probe: int = 0):
 
 # ------------------------------- 语音识别 -------------------------------- #
 ASR_OPTIONS = [
-    {"backend": "whisper", "model": "", "label": "faster-whisper small（有显卡就用显卡，没有自动退 CPU）"},
-    {"backend": "qwen", "model": "0.6B", "label": "千问 Qwen3-ASR-0.6B（本机显卡，热起来约 0.8 秒）"},
-    {"backend": "qwen", "model": "1.7B", "label": "千问 Qwen3-ASR-1.7B（本机显卡，更准一点，慢一点）"},
+    {"backend": "whisper", "model": "", "kind": "local",
+     "label": "faster-whisper small（有显卡就用显卡，没有自动退 CPU）"},
+    {"backend": "qwen", "model": "0.6B", "kind": "local",
+     "label": "千问 Qwen3-ASR-0.6B（本机显卡，热起来约 0.8 秒）"},
+    {"backend": "qwen", "model": "1.7B", "kind": "local",
+     "label": "千问 Qwen3-ASR-1.7B（本机显卡，更准一点，慢一点）"},
 ]
+CLOUD_OPTIONS = [dict(p, kind="cloud") for p in asr.CLOUD_PRESETS]
 
 
 def _cur_asr() -> dict:
     st = asr.status()
     cur = {"backend": st["backend"], **st}
     cur.setdefault("model", st.get("qwen_model") or "")
+    if st["backend"] == "cloud":
+        name = st.get("model") or "云端识别"
+        cur["label"] = f"云端接口：{name}"
+        return cur
     if not st.get("custom"):
         for opt in ASR_OPTIONS:
-            if opt["backend"] == cur["backend"] and (opt["model"] or "") == (cur["model"] or ""):
+            if opt["backend"] == cur["backend"] and (opt["backend"] == "whisper"
+                                                     or (opt["model"] or "") == (cur["model"] or "")):
                 cur["label"] = opt["label"]
                 break
     if not cur.get("label"):
@@ -542,9 +551,29 @@ def _cur_asr() -> dict:
 
 @app.get("/api/asr")
 async def api_asr():
+    cc = asr.cloud_cfg()
     return {"ok": True, "current": _cur_asr(), "options": ASR_OPTIONS,
+            "cloud_presets": CLOUD_OPTIONS,
+            "cloud": {"base_url": cc["base_url"], "model": cc["model"],
+                      "key_hint": asr.key_hint(cc["api_key"]), "has_key": bool(cc["api_key"])},
             "defaults": {"whisper_python": "", "qwen_python": asr.DEFAULT_QWEN_PY,
-                         "hint": "列表里没有就用「自定义」：指到你自己装的那个模型文件夹（whisper 认 model.bin，千问认 config.json + *.safetensors）"}}
+                         "hint": "电脑弱就选云端；列表里没有就「扫一遍本机」或指到自己的模型文件夹（whisper 认 model.bin，千问认 config.json + *.safetensors）"}}
+
+
+@app.get("/api/asr/scan")
+async def api_asr_scan():
+    """扫用户电脑上现成的语音模型（别人的模型名字和位置都和我们的不一样）。"""
+    t0 = time.time()
+    found = await asyncio.to_thread(asr.scan_local_models)
+    return {"ok": True, "found": found, "ms": int((time.time() - t0) * 1000)}
+
+
+@app.post("/api/asr/cloud/probe")
+async def api_asr_cloud_probe(req: Request):
+    body = await req.json()
+    base = (body.get("base_url") or "").strip()
+    key = (body.get("api_key") or "").strip() or asr.cloud_cfg()["api_key"]
+    return {"ok": True, "probe": await asyncio.to_thread(asr.probe_cloud, base, key)}
 
 
 @app.post("/api/asr/probe")
@@ -560,8 +589,30 @@ async def api_asr_apply(req: Request):
     切完在后台热身，免得第一句话等十几秒。"""
     body = await req.json()
     be = (body.get("backend") or "").strip().lower()
-    if be not in ("whisper", "qwen"):
-        return JSONResponse({"ok": False, "error": "backend 只能是 whisper 或 qwen"}, status_code=400)
+    if be not in ("whisper", "qwen", "cloud"):
+        return JSONResponse({"ok": False, "error": "backend 只能是 whisper / qwen / cloud"}, status_code=400)
+    if be == "cloud":
+        base = (body.get("base_url") or "").strip().rstrip("/")
+        cmodel = (body.get("model") or "").strip()
+        key = (body.get("api_key") or "").strip() or asr.cloud_cfg()["api_key"]
+        if not base.lower().startswith(("http://", "https://")):
+            return JSONResponse({"ok": False, "error": "接口地址要以 http:// 或 https:// 开头"}, status_code=400)
+        if not cmodel:
+            return JSONResponse({"ok": False, "error": "还没填模型名（照服务商文档里的写，比如 whisper-1）"}, status_code=400)
+        if not key:
+            return JSONResponse({"ok": False, "error": "云端识别要填 API Key"}, status_code=400)
+        probe = await asyncio.to_thread(asr.probe_cloud, base, key)
+        if not probe.get("ok"):
+            return JSONResponse({"ok": False, "error": "探不通，没保存：" + str(probe.get("detail") or "")},
+                                status_code=400)
+        CFG["asr"].update({"cloud_base": base, "cloud_model": cmodel, "cloud_key": key, "backend": "cloud"})
+        try:
+            save_cfg()
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"写 config.json 失败：{exc}"}, status_code=500)
+        asr.reset()
+        await push_clients({"type": "asr_changed", "backend": "cloud", "model": cmodel})
+        return {"ok": True, "current": _cur_asr()}
     if be == "whisper":
         model = (body.get("model") or "small").strip().strip('"')
         if asr._looks_like_path(model):

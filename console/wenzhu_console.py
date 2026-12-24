@@ -102,6 +102,125 @@ class Chip(tk.Frame):
         self._render()
 
 
+def _pbg(widget) -> str:
+    """找一个能用的底色：ttk 控件没有 bg，就往上问一层，再不行给白的。"""
+    w = widget
+    for _ in range(4):
+        try:
+            c = w.cget("bg")
+            if c:
+                return str(c)
+        except Exception:
+            pass
+        w = getattr(w, "master", None)
+        if w is None:
+            break
+    return CARD
+
+
+class PillButton(tk.Canvas):
+    """四角全圆的胶囊按钮（ttk.Button 做不出圆角，只能自己画）。"""
+
+    KINDS = {
+        "Accent": {"bg": ACCENT, "fg": "#ffffff", "hover": ACCENT_D, "off": "#a9bde8"},
+        "Ghost": {"bg": "#eef2f8", "fg": "#3c4a5c", "hover": "#e2e8f1", "off": "#f3f5f8"},
+        "Danger": {"bg": "#fbecec", "fg": "#c53c3c", "hover": "#f7dcdc", "off": "#f7eaea"},
+        "Dark": {"bg": DARK_SOFT, "fg": DARK_TXT, "hover": "#33455f", "off": "#1d2836"},
+    }
+
+    def __init__(self, parent, text: str = "", style: str = "Ghost.TButton", command=None,
+                 padx: int = 18, height: int = 32, font=None, minalw: int = 0, **kw):
+        kind = (style or "Ghost.TButton").split(".")[0]
+        self._kind = kind if kind in self.KINDS else "Ghost"
+        self._outer = kw.pop("bg", None) or _pbg(parent)
+        super().__init__(parent, bg=self._outer, highlightthickness=0, bd=0,
+                         width=40, height=height, **kw)
+        self._text = text
+        self._cmd = command
+        self._padx = padx
+        self._h = height
+        self._font = font or FONT_S
+        self._state = "normal"
+        self._hover = False
+        self._wmin = minalw
+        self.bind("<Configure>", lambda e: self._render())
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Button-1>", self._on_click)
+        self.bind("<ButtonRelease-1>", lambda e: self._render())
+        self._render()
+
+    # ---- 外观 ----
+    def _colors(self) -> dict:
+        c = self.KINDS[self._kind]
+        if self._state != "normal":
+            return {"fill": c["off"], "fg": "#8b97a6"}
+        return {"fill": c["hover"] if self._hover else c["bg"], "fg": c["fg"]}
+
+    def _render(self) -> None:
+        cv = self
+        h = self._h
+        tmp = cv.create_text(0, 0, text=self._text, font=self._font, anchor="nw")
+        x1, _y1, x2, _y2 = cv.bbox(tmp)
+        cv.delete(tmp)
+        tw = max(10, x2 - x1)
+        need = max(44, self._wmin, tw + self._padx * 2)
+        if getattr(self, "_tw", 0) != need:
+            self._tw = need
+            cv.configure(width=need)
+        w = max(need, cv.winfo_width())
+        cv.delete("all")
+        col = self._colors()
+        rr(cv, 0, 0, w - 1, h - 1, (h - 1) / 2, fill=col["fill"], outline="")
+        cv.create_text(w / 2, h / 2, text=self._text, font=self._font, fill=col["fg"])
+
+    # ---- 交互 ----
+    def _on_enter(self, _e=None) -> None:
+        self._hover = True
+        try:
+            self.configure(cursor="hand2" if self._state == "normal" else "arrow")
+        except Exception:
+            pass
+        self._render()
+
+    def _on_leave(self, _e=None) -> None:
+        self._hover = False
+        self._render()
+
+    def _on_click(self, _e=None) -> None:
+        if self._state != "normal" or self._cmd is None:
+            return
+        self._render()
+        self._cmd()
+
+    # ---- 兼容 ttk.Button 的用法 ----
+    def configure(self, **kw):  # type: ignore[override]
+        if "state" in kw:
+            self._state = str(kw.pop("state"))
+            self._render()
+        if "text" in kw and kw["text"] is not None:
+            self._text = str(kw["text"])
+            self._render()
+        if kw:
+            return super().configure(**kw)
+        return None
+
+    config = configure
+
+    def set_kind(self, kind: str) -> None:
+        self._kind = kind if kind in self.KINDS else "Ghost"
+        self._render()
+
+    def set_text(self, text: str) -> None:
+        self._text = text
+        self._render()
+
+
+def btn(parent, text: str = "", style: str = "Ghost.TButton", command=None, **kw) -> PillButton:
+    """所有按钮都走这里，出来就是胶囊形。（兼容原来 btn(...) 的写法）"""
+    return PillButton(parent, text=text, style=style, command=command, **kw)
+
+
 class RCard(tk.Frame):
     """圆角面板：外面一圈填 outer 色当间距，里面放内容，标题在左上。"""
 
@@ -179,6 +298,12 @@ SRV = CFG.get("server") or {}
 PORT = int(SRV.get("port") or 8770)
 TOKEN = SRV.get("token") or "wenzhu-lan-8770"
 BASE = f"http://127.0.0.1:{PORT}"
+
+
+def asr_is_path(s: str) -> bool:
+    """用户选的模型是不是一个硬盘路径（而不是 small / 0.6B 这种档位名）。"""
+    s = (s or "").strip()
+    return len(s) > 2 and ("\\" in s or "/" in s)
 
 
 def http_json(path: str, body: dict | None = None, timeout: float = 20.0) -> dict:
@@ -410,7 +535,7 @@ class App:
 
         right = tk.Frame(hero.body, bg=DARK)
         right.pack(side="right")
-        ttk.Button(right, text="网页版", style="Dark.TButton",
+        btn(right, text="网页版", style="Dark.TButton",
                    command=self.open_web).pack(side="right")
 
         # 状态胶囊
@@ -466,24 +591,36 @@ class App:
         self.lbl_cur_sub = ttk.Label(b, text="", style="Sub.Card.TLabel")
         self.lbl_cur_sub.pack(anchor="w", pady=(4, 12))
 
-        nb = ttk.Notebook(b)
-        nb.pack(fill="x")
-        self.nb = nb
+        # 自定义分段标签（三个胶囊），不用 ttk.Notebook：那个方框和胶囊按钮不搭
+        tabs = tk.Frame(b, bg=CARD)
+        tabs.pack(fill="x", pady=(0, 10))
+        self.tab_btns: dict[str, PillButton] = {}
+        for key, label in (("local", "本机 / 3080Ti"), ("cloud", "云端 / 自定义 OpenAI"),
+                           ("asr", "语音识别")):
+            p = btn(tabs, label, style="Ghost.TButton", padx=14, height=30,
+                    command=lambda k=key: self._select_tab(k))
+            p.pack(side="left", padx=(0, 6))
+            self.tab_btns[key] = p
+
+        holder = tk.Frame(b, bg=CARD)
+        holder.pack(fill="x")
+        self.tab_bodies: dict[str, tk.Frame] = {}
+        self._tab_now = ""
 
         # ---- 本地（ollama） ----
-        tab1 = ttk.Frame(nb, style="Card.TFrame")
-        nb.add(tab1, text=" 本机 / 3080Ti ")
+        tab1 = tk.Frame(holder, bg=CARD)
+        self.tab_bodies["local"] = tab1
 
         self.cmb = ttk.Combobox(tab1, values=[], state="readonly", font=FONT_S)
         self.cmb.pack(fill="x", pady=(8, 0))
 
         r1 = ttk.Frame(tab1, style="Card.TFrame")
         r1.pack(fill="x", pady=(8, 0))
-        ttk.Button(r1, text="应用", style="Accent.TButton",
+        btn(r1, text="应用", style="Accent.TButton",
                    command=self.apply_local).pack(side="right")
-        ttk.Button(r1, text="测一下", style="Ghost.TButton",
+        btn(r1, text="测一下", style="Ghost.TButton",
                    command=self.test_local).pack(side="right", padx=(0, 6))
-        ttk.Button(r1, text="刷新列表", style="Ghost.TButton",
+        btn(r1, text="刷新列表", style="Ghost.TButton",
                    command=self.scan_models).pack(side="right", padx=(0, 6))
 
         self.lbl_model_hint = ttk.Label(tab1, text="", style="Sub.Card.TLabel",
@@ -493,8 +630,8 @@ class App:
                   lambda e: self.lbl_model_hint.configure(wraplength=max(220, e.width - 10)))
 
         # ---- 云端 / 自定义 ----
-        tab2 = ttk.Frame(nb, style="Card.TFrame")
-        nb.add(tab2, text=" 云端 / 自定义 OpenAI ")
+        tab2 = tk.Frame(holder, bg=CARD)
+        self.tab_bodies["cloud"] = tab2
         tab2.columnconfigure(1, weight=1)
 
         ttk.Label(tab2, text="服务商", style="Sub.Card.TLabel").grid(
@@ -520,11 +657,11 @@ class App:
 
         r2 = ttk.Frame(tab2, style="Card.TFrame")
         r2.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 0))
-        ttk.Button(r2, text="应用", style="Accent.TButton",
+        btn(r2, text="应用", style="Accent.TButton",
                    command=self.apply_cloud).pack(side="right")
-        ttk.Button(r2, text="测一下", style="Ghost.TButton",
+        btn(r2, text="测一下", style="Ghost.TButton",
                    command=self.test_cloud).pack(side="right", padx=(0, 6))
-        ttk.Button(r2, text="清空 Key", style="Ghost.TButton",
+        btn(r2, text="清空 Key", style="Ghost.TButton",
                    command=self.clear_key).pack(side="right", padx=(0, 6))
 
         self.lbl_cloud_hint = ttk.Label(tab2, text="", style="Sub.Card.TLabel",
@@ -534,24 +671,83 @@ class App:
                   lambda e: self.lbl_cloud_hint.configure(wraplength=max(220, e.width - 170)))
 
         # ---- 语音识别（听谁的耳朵） ----
-        tab3 = ttk.Frame(nb, style="Card.TFrame")
-        nb.add(tab3, text=" 语音识别 ")
-        ttk.Label(tab3, text="头显说的话交给谁认字", style="Sub.Card.TLabel").pack(
-            anchor="w", pady=(10, 4))
-        self.cmb_asr = ttk.Combobox(tab3, values=[], state="readonly", font=FONT_S)
+        tab3 = tk.Frame(holder, bg=CARD)
+        self.tab_bodies["asr"] = tab3
+        self._asr_mode = "local"
+
+        top = tk.Frame(tab3, bg=CARD)
+        top.pack(fill="x", pady=(10, 8))
+        tk.Label(top, text="头显说的话交给谁认字", bg=CARD, fg=SUB,
+                 font=FONT_S).pack(side="left")
+        self.btn_md_cloud = btn(top, "云端接口", style="Ghost.TButton", padx=14, height=28,
+                                command=lambda: self._set_asr_mode("cloud"))
+        self.btn_md_cloud.pack(side="right")
+        self.btn_md_local = btn(top, "本机模型", style="Accent.TButton", padx=14, height=28,
+                                command=lambda: self._set_asr_mode("local"))
+        self.btn_md_local.pack(side="right", padx=(0, 6))
+
+        # 本机模型
+        self.frm_asr_local = tk.Frame(tab3, bg=CARD)
+        self.frm_asr_local.pack(fill="x")
+        self.cmb_asr = ttk.Combobox(self.frm_asr_local, values=[], state="readonly", font=FONT_S)
         self.cmb_asr.pack(fill="x")
-        r3 = ttk.Frame(tab3, style="Card.TFrame")
+        r3 = tk.Frame(self.frm_asr_local, bg=CARD)
         r3.pack(fill="x", pady=(8, 0))
-        ttk.Button(r3, text="应用", style="Accent.TButton",
-                   command=self.apply_asr).pack(side="right")
-        ttk.Button(r3, text="自定义…", style="Ghost.TButton",
-                   command=self.custom_asr).pack(side="right", padx=(0, 6))
-        self.lbl_asr_hint = ttk.Label(tab3, text="", style="Sub.Card.TLabel",
-                                      wraplength=520, justify="left")
+        btn(r3, text="应用", style="Accent.TButton", command=self.apply_asr).pack(side="right")
+        btn(r3, text="选文件夹…", style="Ghost.TButton",
+            command=self.custom_asr).pack(side="right", padx=(0, 6))
+        btn(r3, text="扫一遍本机", style="Ghost.TButton",
+            command=self.scan_asr_models).pack(side="right", padx=(0, 6))
+        self.lbl_asr_hint = tk.Label(self.frm_asr_local, text="", bg=CARD, fg=SUB, font=FONT_S,
+                                     wraplength=520, justify="left")
         self.lbl_asr_hint.pack(anchor="w", pady=(8, 0))
-        tab3.bind("<Configure>",
-                  lambda e: self.lbl_asr_hint.configure(wraplength=max(220, e.width - 10)))
+        self.frm_asr_local.bind(
+            "<Configure>", lambda e: self.lbl_asr_hint.configure(wraplength=max(220, e.width - 10)))
+
+        # 云端接口（电脑弱的用户走这条）
+        self.frm_asr_cloud = tk.Frame(tab3, bg=CARD)
+        self.frm_asr_cloud.columnconfigure(1, weight=1)
+        tk.Label(self.frm_asr_cloud, text="服务商", bg=CARD, fg=SUB, font=FONT_S).grid(
+            row=0, column=0, sticky="w", pady=3, padx=(0, 8))
+        self.cmb_asr_cloud = ttk.Combobox(self.frm_asr_cloud, values=[], state="readonly", font=FONT_S)
+        self.cmb_asr_cloud.grid(row=0, column=1, columnspan=2, sticky="ew", pady=3)
+        self.cmb_asr_cloud.bind("<<ComboboxSelected>>", self._on_asr_preset)
+
+        tk.Label(self.frm_asr_cloud, text="接口地址", bg=CARD, fg=SUB, font=FONT_S).grid(
+            row=1, column=0, sticky="w", pady=3, padx=(0, 8))
+        self.ent_ac_base = ttk.Entry(self.frm_asr_cloud, font=FONT_S)
+        self.ent_ac_base.grid(row=1, column=1, columnspan=2, sticky="ew", pady=3)
+
+        tk.Label(self.frm_asr_cloud, text="模型名", bg=CARD, fg=SUB, font=FONT_S).grid(
+            row=2, column=0, sticky="w", pady=3, padx=(0, 8))
+        mid = tk.Frame(self.frm_asr_cloud, bg=CARD)
+        mid.grid(row=2, column=1, columnspan=2, sticky="ew", pady=3)
+        mid.columnconfigure(0, weight=1)
+        mid.columnconfigure(2, weight=1)
+        self.ent_ac_model = ttk.Entry(mid, font=FONT_S, width=18)
+        self.ent_ac_model.grid(row=0, column=0, sticky="ew")
+        tk.Label(mid, text="Key", bg=CARD, fg=SUB, font=FONT_S).grid(row=0, column=1, padx=8)
+        self.ent_ac_key = ttk.Entry(mid, font=FONT_S, show="•", width=16)
+        self.ent_ac_key.grid(row=0, column=2, sticky="ew")
+
+        r3c = tk.Frame(self.frm_asr_cloud, bg=CARD)
+        r3c.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        self.lbl_asr_cloud_hint = tk.Label(r3c, text="电脑弱就走云端：选服务商、贴 Key，点「应用」。",
+                                          bg=CARD, fg=SUB,
+                                          font=FONT_S, wraplength=300, justify="left")
+        self.lbl_asr_cloud_hint.pack(side="left", fill="x", expand=True, pady=(4, 0))
+        btn(r3c, text="应用", style="Accent.TButton",
+            command=self.apply_asr_cloud).pack(side="right")
+        btn(r3c, text="测一下", style="Ghost.TButton",
+            command=self.test_asr_cloud).pack(side="right", padx=(0, 6))
+        r3c.bind("<Configure>",
+                 lambda e: self.lbl_asr_cloud_hint.configure(wraplength=max(140, e.width - 190)))
         self.asr_map: dict[str, tuple[str, str]] = {}
+        self.asr_found: list[dict] = []
+        self.asr_cloud_presets: dict[str, dict] = {}
+        self._select_tab("local")
+        if os.environ.get("WZ_ASR_MODE") == "cloud":     # 只给截图/自测用
+            self._set_asr_mode("cloud")
 
     def _build_quick(self, parent) -> None:
         card = self._card(parent, "快捷试一下（点一下就等于对它说话）")
@@ -562,7 +758,7 @@ class App:
             ("让它截个屏", "截个屏"),
         ]
         for label, cmd in items:
-            ttk.Button(b, text=label, style="Ghost.TButton",
+            btn(b, text=label, style="Ghost.TButton",
                        command=lambda c=cmd: self.quick(c)).pack(fill="x", pady=3)
 
     def quick(self, text: str) -> None:
@@ -614,7 +810,7 @@ class App:
         self.ent = ttk.Entry(row, font=FONT)
         self.ent.pack(side="left", fill="x", expand=True, ipady=3)
         self.ent.bind("<Return>", lambda e: self.send_chat())
-        self.btn_send = ttk.Button(row, text="发送", style="Accent.TButton", command=self.send_chat)
+        self.btn_send = btn(row, text="发送", style="Accent.TButton", command=self.send_chat)
         self.btn_send.pack(side="left", padx=(10, 0))
 
         self._chat_line("系统", "试试「打开记事本」「截个屏」「把 3080Ti 上的微信打开」。")
@@ -643,13 +839,13 @@ class App:
     def _build_footer(self) -> None:
         bar = tk.Frame(self.root, bg=BG)
         bar.pack(fill="x", side="bottom", padx=16, pady=(2, 12))
-        ttk.Button(bar, text="启动大脑", style="Accent.TButton",
+        btn(bar, text="启动大脑", style="Accent.TButton",
                    command=lambda: self.bg(self.start_brain)).pack(side="left")
-        ttk.Button(bar, text="重启", style="Ghost.TButton",
+        btn(bar, text="重启", style="Ghost.TButton",
                    command=lambda: self.bg(self.restart_brain)).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="停止", style="Danger.TButton",
+        btn(bar, text="停止", style="Danger.TButton",
                    command=lambda: self.bg(self.stop_brain)).pack(side="left", padx=(6, 0))
-        ttk.Button(bar, text="重启本机受控端", style="Ghost.TButton",
+        btn(bar, text="重启本机受控端", style="Ghost.TButton",
                    command=lambda: self.bg(self.restart_node)).pack(side="left", padx=(16, 0))
 
         self.lbl_status = tk.Label(bar, text="", bg=BG, fg=SUB, font=FONT_S, anchor="e")
@@ -841,15 +1037,25 @@ class App:
         return self.model_map[disp]
 
     # ---- 云端 / 自定义 ----
-    def _select_tab(self, idx: int) -> None:
-        """切标签页；截图/自测时可用环境变量 WZ_TAB=cloud|asr 强制停在某一页。"""
-        force = {"cloud": 1, "asr": 2}.get(os.environ.get("WZ_TAB") or "")
-        if force is not None:
-            idx = force
-        try:
-            self.nb.select(idx)
-        except Exception:
-            pass
+    def _select_tab(self, idx) -> None:
+        """切标签页（0/1/2 或 local/cloud/asr）；WZ_TAB=cloud|asr 可强制停在某一页截图。"""
+        key = {0: "local", 1: "cloud", 2: "asr"}.get(idx, idx)
+        key = {"cloud": "cloud", "asr": "asr", "local": "local"}.get(key, "local")
+        force = {"cloud": "cloud", "asr": "asr"}.get(os.environ.get("WZ_TAB") or "")
+        if force:
+            key = force
+        if key == getattr(self, "_tab_now", ""):
+            return
+        bodies = getattr(self, "tab_bodies", {})
+        if key not in bodies:
+            return
+        for k, frm in bodies.items():
+            if k != key:
+                frm.pack_forget()
+        bodies[key].pack(fill="x", pady=(0, 2))
+        self._tab_now = key
+        for k, p in getattr(self, "tab_btns", {}).items():
+            p.set_kind("Dark" if k == key else "Ghost")
 
     def load_llm_info(self) -> None:
         def job():
@@ -925,41 +1131,190 @@ class App:
             self.post(lambda: self._asr_info_ok(info))
         threading.Thread(target=job, daemon=True).start()
 
+    def _set_asr_mode(self, mode: str) -> None:
+        self._asr_mode = mode
+        if mode == "cloud":
+            self.frm_asr_local.pack_forget()
+            self.frm_asr_cloud.pack(fill="x")
+            self.btn_md_cloud.set_kind("Accent")
+            self.btn_md_local.set_kind("Ghost")
+        else:
+            self.frm_asr_cloud.pack_forget()
+            self.frm_asr_local.pack(fill="x")
+            self.btn_md_local.set_kind("Accent")
+            self.btn_md_cloud.set_kind("Ghost")
+
+    def _asr_found_label(self, item: dict) -> str:
+        kind = "千问" if item.get("kind") == "qwen" else "whisper"
+        return f"{kind}：{item.get('name') or ''}   {item.get('path') or ''}"
+
     def _asr_info_ok(self, info: dict) -> None:
-        opts = info.get("options") or []
-        labels = []
+        labels: list[str] = []
         self.asr_map = {}
-        for o in opts:
+        for o in info.get("options") or []:
             lab = o.get("label") or ""
             labels.append(lab)
             self.asr_map[lab] = (o.get("backend") or "whisper", o.get("model") or "")
+        for item in getattr(self, "asr_found", []):
+            lab = self._asr_found_label(item)
+            labels.append(lab)
+            self.asr_map[lab] = (item.get("kind") or "whisper", item.get("path") or "")
+
         cur = info.get("current") or {}
         self.asr_py = (info.get("defaults") or {}).get("qwen_python") or cur.get("qwen_python") or ""
         cbe = cur.get("backend") or "whisper"
-        cmo = cur.get("model") or ""
-        tail = ""
-        if cur.get("custom"):                       # 现在用的是用户自己文件夹里的模型
-            name = os.path.basename(str(cur.get("qwen_dir") or cur.get("model") or "").rstrip("\\/")) or "自定义模型"
-            tail = f"自定义：{name}（现在在用）"
-            labels = [tail] + labels
-            self.asr_map[tail] = (cbe, cmo)
-        if labels and list(self.cmb_asr["values"]) != labels:
-            self.cmb_asr["values"] = labels
-        if tail:
-            self.cmb_asr.set(tail)
+
+        # ---- 云端预设 ----
+        presets = info.get("cloud_presets") or []
+        self.asr_cloud_presets = {p.get("name"): p for p in presets}
+        names = list(self.asr_cloud_presets)
+        if names and list(self.cmb_asr_cloud["values"]) != names:
+            self.cmb_asr_cloud["values"] = names
+        cloud = info.get("cloud") or {}
+        if names and not self.cmb_asr_cloud.get():
+            self.cmb_asr_cloud.set(names[0])
+
+        if cbe == "cloud":
+            self._set_asr_mode("cloud")
+            if cloud.get("base_url") and not self.ent_ac_base.get():
+                self.ent_ac_base.insert(0, cloud["base_url"])
+            if cloud.get("model") and not self.ent_ac_model.get():
+                self.ent_ac_model.insert(0, cloud["model"])
+            self.lbl_asr_cloud_hint.configure(
+                text=f"当前在用云端（{cloud.get('model') or '—'}，Key {cloud.get('key_hint') or '未填写'}）。"
+                     f"电脑不好就用这条路，头显说完一句大约 1 秒出字，按量计费。")
         else:
-            for lab, (be, mo) in self.asr_map.items():
-                # whisper 只有一档，选项里不带型号，对不上型号名（small）也要认；千问按 0.6B/1.7B 分档
-                if be == cbe and (be == "whisper" or (mo or "") == cmo):
-                    self.cmb_asr.set(lab)
-                    break
-            if not self.cmb_asr.get() and labels:      # 兜底：一个都对不上也不能空着
-                self.cmb_asr.set(labels[0])
-        if cur:
-            self._asr_label(cur)
+            if os.environ.get("WZ_ASR_MODE") != "cloud":     # 只给截图/自测用
+                self._set_asr_mode("local")
+            tail = ""
+            if cur.get("custom"):                   # 现在用的是用户自己文件夹里的模型
+                name = os.path.basename(str(cur.get("qwen_dir") or cur.get("model") or "").rstrip("\\/")) or "自定义模型"
+                tail = f"自定义：{name}（现在在用）"
+                labels = [tail] + labels
+                self.asr_map[tail] = (cbe, cur.get("model") or "")
+                if list(self.cmb_asr["values"]) != labels:
+                    self.cmb_asr["values"] = labels
+                self.cmb_asr.set(tail)
+            elif labels:
+                if list(self.cmb_asr["values"]) != labels:
+                    self.cmb_asr["values"] = labels
+                hit = ""
+                for lab, (be, mo) in self.asr_map.items():
+                    cmo = cur.get("model") or ""
+                    if be == cbe and (be == "whisper" and mo in ("", "small", cmo)
+                                      or be == "qwen" and (mo or "") == cmo):
+                        hit = lab
+                        break
+                self.cmb_asr.set(hit or labels[0])
+            if not labels:
+                self.cmb_asr["values"] = ["（还没读到本机模型，点「扫一遍本机」）"]
+                self.cmb_asr.current(0)
+            if cur:
+                self._asr_label(cur)
+
+    def scan_asr_models(self) -> None:
+        """在用户自己电脑上找现成的语音模型，找到就追加到下拉框里。"""
+        self.lbl_asr_hint.configure(text="正在扫本机…（找 whisper 的 model.bin 和千问权重，最多十几秒）")
+
+        def job():
+            try:
+                r = http_json("/api/asr/scan", timeout=90)
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.lbl_asr_hint.configure(text=f"扫描失败：{exc}"[:160]))
+                return
+
+            def done():
+                found = r.get("found") or []
+                self.asr_found = found
+                self.load_asr_info()
+                if found:
+                    self.lbl_asr_hint.configure(
+                        text=f"扫到 {len(found)} 个本机模型，已加进下拉框；选一个点「应用」就用它。")
+                else:
+                    self.lbl_asr_hint.configure(
+                        text="没扫到现成的模型。可以点「选文件夹…」自己指到模型文件夹。")
+            self.post(done)
+        threading.Thread(target=job, daemon=True).start()
+
+    def _on_asr_preset(self, _evt=None) -> None:
+        p = (getattr(self, "asr_cloud_presets", {}) or {}).get(self.cmb_asr_cloud.get())
+        if not p:
+            return
+        if p.get("base_url"):
+            self.ent_ac_base.delete(0, "end")
+            self.ent_ac_base.insert(0, p["base_url"])
+        if p.get("model"):
+            self.ent_ac_model.delete(0, "end")
+            self.ent_ac_model.insert(0, p["model"])
+        if p.get("id") == "custom":
+            self.lbl_asr_cloud_hint.configure(
+                text="自定义：填任何 OpenAI 兼容的地址（一般以 /v1 结尾），模型名照服务商写的填，再贴 Key。")
+        else:
+            self.lbl_asr_cloud_hint.configure(text=f"已填 {p.get('name')} 的默认地址，补上 API Key 就能用。")
+
+    def apply_asr_cloud(self) -> None:
+        base = self.ent_ac_base.get().strip()
+        model = self.ent_ac_model.get().strip()
+        key = self.ent_ac_key.get().strip()
+        if not base or not model:
+            self.lbl_asr_cloud_hint.configure(text="先把接口地址和模型名填上。")
+            return
+        self.lbl_asr_cloud_hint.configure(text="正在探这个地址（顺便验 Key）…")
+
+        def job():
+            body = {"backend": "cloud", "base_url": base, "model": model, "api_key": key}
+            try:
+                r = http_json("/api/asr", body, timeout=40)
+                if not r.get("ok"):
+                    msg = str(r.get("error") or "未知原因")[:200]
+                    self.post(lambda: self.lbl_asr_cloud_hint.configure(text=f"没切成：{msg}"))
+                    return
+            except urllib.error.HTTPError as exc:
+                msg = exc.read().decode("utf-8", "replace")
+                try:
+                    msg = json.loads(msg).get("error") or msg
+                except Exception:
+                    pass
+                self.post(lambda: self.lbl_asr_cloud_hint.configure(text=f"没切成：{msg}"[:200]))
+                return
+            except Exception as exc:  # noqa: BLE001
+                self.post(lambda: self.lbl_asr_cloud_hint.configure(text=f"没切成：{exc}"[:200]))
+                return
+            self.post(lambda: (self.lbl_asr_cloud_hint.configure(
+                text=f"已切到云端 {model}。头显说一句试一下。"),
+                self.load_asr_info(),
+                self._chat_line("系统", f"语音识别已切到云端：{model}")))
+        threading.Thread(target=job, daemon=True).start()
+
+    def test_asr_cloud(self) -> None:
+        base = self.ent_ac_base.get().strip()
+        if not base:
+            self.lbl_asr_cloud_hint.configure(text="先填接口地址。")
+            return
+        self.lbl_asr_cloud_hint.configure(text="正在探…")
+
+        def job():
+            try:
+                r = http_json("/api/asr/cloud/probe",
+                              {"base_url": base, "api_key": self.ent_ac_key.get().strip()},
+                              timeout=20)
+                p = r.get("probe") or {}
+                txt = ("通：" if p.get("ok") else "不通：") + str(p.get("detail") or "")
+            except Exception as exc:  # noqa: BLE001
+                txt = f"探不动：{exc}"[:160]
+            self.post(lambda: self.lbl_asr_cloud_hint.configure(text=txt))
+        threading.Thread(target=job, daemon=True).start()
 
     def _asr_label(self, cur: dict) -> None:
         """按 /api/state 里的 asr 字段刷新状态文字（3 秒一次，加载进度能看到）。"""
+        if (cur.get("backend") or "whisper") == "cloud":
+            ok = cur.get("ready")
+            self.lbl_asr_hint.configure(
+                text=f"当前：云端 {cur.get('model') or '—'}"
+                     f"（{cur.get('base_url') or ''}，Key {cur.get('key_hint') or '未填写'}，"
+                     f"{'可以用了' if ok else '还缺 Key 或地址'}）。"
+                     f"电脑弱就走云端，不占本机显卡。")
+            return
         if (cur.get("backend") or "whisper") == "qwen":
             name = cur.get("qwen_model") or cur.get("model") or "0.6B"
             if cur.get("ready"):
@@ -1002,8 +1357,18 @@ class App:
             body = {"backend": be}
             if be == "qwen":
                 body["model"] = mo
+            elif asr_is_path(mo):
+                body["model"] = mo
             try:
-                r = http_json("/api/asr", body, timeout=20)
+                r = http_json("/api/asr", body, timeout=30)
+            except urllib.error.HTTPError as exc:
+                msg = exc.read().decode("utf-8", "replace")
+                try:
+                    msg = json.loads(msg).get("error") or msg
+                except Exception:
+                    pass
+                self.post(lambda: self.set_hint(f"切换失败：{msg}"[:160], BAD))
+                return
             except Exception as exc:  # noqa: BLE001
                 self.post(lambda: self.set_hint(f"切换失败：{exc}"[:160], BAD))
                 return
@@ -1051,13 +1416,13 @@ class App:
             row=2, column=0, columnspan=3, sticky="w", pady=(10, 2))
         ent = ttk.Entry(frm, textvariable=path_var, width=58, font=FONT_S)
         ent.grid(row=3, column=0, columnspan=2, sticky="we")
-        ttk.Button(frm, text="浏览…", style="Ghost.TButton",
+        btn(frm, text="浏览…", style="Ghost.TButton",
                    command=lambda: self._pick_dir(path_var)).grid(row=3, column=2, padx=(6, 0))
 
         lbl_py = ttk.Label(frm, text="跑千问的 python（要装了 transformers + qwen-asr）",
                            style="Sub.Card.TLabel")
         ent_py = ttk.Entry(frm, textvariable=py_var, width=58, font=FONT_S)
-        btn_py = ttk.Button(frm, text="浏览…", style="Ghost.TButton",
+        btn_py = btn(frm, text="浏览…", style="Ghost.TButton",
                             command=lambda: self._pick_py(py_var))
 
         lbl_tip = ttk.Label(frm, text="whisper 认文件夹里的 model.bin；千问认 config.json + *.safetensors。"
@@ -1078,11 +1443,11 @@ class App:
 
         rowb = ttk.Frame(frm)
         rowb.grid(row=8, column=0, columnspan=3, sticky="we", pady=(12, 0))
-        ttk.Button(rowb, text="取消", style="Ghost.TButton",
+        btn(rowb, text="取消", style="Ghost.TButton",
                    command=win.destroy).pack(side="right")
-        btn_ok = ttk.Button(rowb, text="就用这个", style="Accent.TButton")
+        btn_ok = btn(rowb, text="就用这个", style="Accent.TButton")
         btn_ok.pack(side="right", padx=(0, 6))
-        ttk.Button(rowb, text="探一下", style="Ghost.TButton",
+        btn(rowb, text="探一下", style="Ghost.TButton",
                    command=lambda: probe()).pack(side="left")
 
         def probe() -> None:

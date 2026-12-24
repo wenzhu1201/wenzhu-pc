@@ -44,7 +44,7 @@ copy node\config.example.json  node\config.json
 
 - **本机 / 局域网**：扫到哪台电脑上的 Ollama 有哪些模型，点一下换过去
 - **云端 / 自定义 OpenAI**：填 `base_url + 模型名 + API Key`，先探通再保存
-- **语音识别**：三档预置（faster-whisper small、千问 Qwen3-ASR 0.6B / 1.7B），也可以「自定义…」直接指自己硬盘上的模型文件夹（whisper 认 `model.bin`，千问认 `config.json` + `*.safetensors`，还能指定跑千问的 `python.exe`）
+- **语音识别**：三种选法。① 三档预置（faster-whisper small、千问 Qwen3-ASR 0.6B / 1.7B）；② 「扫一遍本机」自动翻你硬盘上的 whisper / 千问模型直接列进下拉框，或「选文件夹…」自己指（whisper 认 `model.bin`，千问认 `config.json` + `*.safetensors`，还能指定跑千问的 `python.exe`）；③ 「云端接口」走任何 OpenAI 兼容的 `/audio/transcriptions`（OpenAI / Groq / 硅基流动 / 自定义地址+模型名+Key），电脑弱也不怕
 - **试一句话**：等于对着头显说话，用来验证整条链路
 - **启停**：启动 / 重启 / 停止大脑，重启本机受控端
 
@@ -71,7 +71,7 @@ runtime\Scripts\python.exe -m PyInstaller --noconfirm --onefile --noconsole ^
 | 用途 | 用什么 | 说明 |
 |---|---|---|
 | 对话/决策 | Ollama 任意模型 | 例 `qwen3-vl:4b`，也能接云端 |
-| 语音识别 | faster-whisper 或 千问 Qwen3-ASR | 有显卡自动走显卡，没有退 CPU |
+| 语音识别 | 本机 faster-whisper / 千问 Qwen3-ASR，或云端 OpenAI 兼容接口 | 有显卡自动走显卡，没有退 CPU；电脑弱可切云端 |
 | 语音合成 | edge-tts（默认）/ GPT-SoVITS | 想用自己的声音才需要 GPT-SoVITS |
 
 千问 ASR 要用一个装好 `transformers>=4.58 + qwen-asr` 的 Python，在控制台「语音识别」页里指定那个 `python.exe` 就行。

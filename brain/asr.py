@@ -1,7 +1,8 @@
-"""语音识别：头显只负责把麦克风 PCM 传上来，认字这件事有两个后端可选。
+"""语音识别：头显只负责把麦克风 PCM 传上来，认字这件事有三个后端可选。
 
-  · backend = "whisper"  —— faster-whisper 本地跑（默认，CPU，最稳，跟显卡无关）
-  · backend = "qwen"     —— 千问 Qwen3-ASR（本机 5090，热起来一句 0.8s 左右）
+  · backend = "whisper"  —— faster-whisper 本地跑（默认，CPU/显卡都行，最稳）
+  · backend = "qwen"     —— 千问 Qwen3-ASR（本机显卡，热起来一句 0.8s 左右）
+  · backend = "cloud"    —— 云端 OpenAI 兼容的 /audio/transcriptions（电脑弱也能用）
 
 千问那边不塞进大脑进程（runtime 里没有 torch），而是用一个专门的 venv 起一个
 常驻子进程 brain/qwen_asr_worker.py，通过 stdin/stdout 传 PCM。换后端就是杀进程。
@@ -11,6 +12,7 @@ whisper 默认走 hf-mirror 镜像下模型（可用 HF_ENDPOINT 覆盖）。
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import pathlib
@@ -18,6 +20,9 @@ import queue
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
+import wave
 
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
@@ -33,6 +38,18 @@ QWEN_MODELS = {
     "1.7B": r"D:\soft\AI_soft\text_robot\Qwen3-ASR-Comfy\Qwen3-ASR-Comfy\ComfyUI\models\Qwen3-ASR\Qwen3-ASR-1.7B",
 }
 DEFAULT_QWEN_PY = r"D:\soft\AI_soft\text_robot\wenzhu-asr\env\Scripts\python.exe"
+
+# 云端识别：全都走 OpenAI 兼容的 POST {base_url}/audio/transcriptions
+CLOUD_PRESETS = [
+    {"id": "openai", "name": "OpenAI Whisper（whisper-1）",
+     "base_url": "https://api.openai.com/v1", "model": "whisper-1"},
+    {"id": "groq", "name": "Groq（whisper-large-v3-turbo，快且便宜）",
+     "base_url": "https://api.groq.com/openai/v1", "model": "whisper-large-v3-turbo"},
+    {"id": "siliconflow", "name": "硅基流动 SiliconFlow（SenseVoice）",
+     "base_url": "https://api.siliconflow.cn/v1", "model": "FunAudioLLM/SenseVoiceSmall"},
+    {"id": "custom", "name": "自定义 OpenAI 兼容（自己填地址和模型名）",
+     "base_url": "", "model": ""},
+]
 
 _lock = threading.Lock()
 _model = None
@@ -292,9 +309,155 @@ def _qwen_transcribe(pcm: bytes, sample_rate: int) -> str:
     return _qwen.transcribe(pcm, sample_rate)
 
 
+# ------------------------------- 云端 -------------------------------- #
+def cloud_cfg(c: dict | None = None) -> dict:
+    c = c or CFG["asr"]
+    return {"base_url": str(c.get("cloud_base") or "").strip().rstrip("/"),
+            "model": str(c.get("cloud_model") or "").strip(),
+            "api_key": str(c.get("cloud_key") or "").strip(),
+            "language": str(c.get("language") or "zh").strip()}
+
+
+def key_hint(key: str) -> str:
+    if not key:
+        return "未填写"
+    return f"{key[:4]}…{key[-4:]}" if len(key) > 10 else "已填写"
+
+
+def _wav_bytes(pcm: bytes, sample_rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(sample_rate or 16000))
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+def _cloud_transcribe(pcm: bytes, sample_rate: int) -> str:
+    c = cloud_cfg()
+    if not c["base_url"] or not c["model"]:
+        raise RuntimeError("云端识别没填接口地址或模型名")
+    if not c["api_key"]:
+        raise RuntimeError("云端识别没填 API Key")
+    boundary = "----wenzhu" + str(int(time.time() * 1000))
+    parts: list[bytes] = []
+
+    def field(name: str, value: str) -> None:
+        parts.append((f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n"
+                      f"{value}\r\n").encode("utf-8"))
+
+    field("model", c["model"])
+    if c["language"]:
+        field("language", c["language"])
+    field("response_format", "json")
+    file_head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+                 f"filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n").encode("utf-8")
+    body = b"".join(parts) + file_head + _wav_bytes(pcm, sample_rate) + \
+        f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    req = urllib.request.Request(
+        c["base_url"] + "/audio/transcriptions", data=body, method="POST",
+        headers={"Authorization": f"Bearer {c['api_key']}",
+                 "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            raw = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(f"云端返回 {exc.code}：{detail}") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"云端连不上：{exc}") from exc
+
+    txt = ""
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            txt = str(obj.get("text") or "")
+            if not txt and obj.get("choices"):
+                txt = str((obj["choices"][0].get("message") or {}).get("content") or "")
+    except Exception:
+        txt = raw
+    return txt.strip()
+
+
+def probe_cloud(base_url: str, api_key: str) -> dict:
+    """用 GET {base}/models 轻探一下地址和 key（404 说明服务商没这个接口，但地址是通的）。"""
+    base = (base_url or "").strip().rstrip("/")
+    if not base:
+        return {"ok": False, "detail": "还没填接口地址"}
+    req = urllib.request.Request(base + "/models", method="GET",
+                                 headers={"Authorization": f"Bearer {(api_key or '').strip()}"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            n = len(json.loads(r.read().decode("utf-8", "replace")).get("data") or [])
+        return {"ok": True, "detail": f"通了，这个 key 能看到 {n} 个模型"}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {"ok": True, "detail": "地址通（这家没开放 /models，照样能识别）"}
+        if exc.code in (401, 403):
+            return {"ok": False, "detail": f"Key 不对或没权限（HTTP {exc.code}）"}
+        return {"ok": False, "detail": f"HTTP {exc.code}"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"连不上：{exc}"[:160]}
+
+
+# --------------------------- 扫本机已有模型 --------------------------- #
+def _skip_dir(name: str) -> bool:
+    low = name.lower()
+    return low in {".git", "node_modules", "__pycache__", "venv", ".venv", "env",
+                   "site-packages", "dist", "build", "$recycle.bin", "windows",
+                   "system32", "appdata"}
+
+
+def scan_local_models(budget: float = 9.0) -> list[dict]:
+    """在常见目录里自动找 whisper(CTranslate2) 和千问/Qwen3-ASR 权重夹。
+    有扫描预算，找不到也不会把界面卡死。"""
+    home = pathlib.Path.home()
+    roots: list[pathlib.Path] = []
+    for p in (pathlib.Path("D:/soft"), pathlib.Path("E:/soft"),
+              home / ".cache" / "huggingface" / "hub", home / ".cache" / "whisper",
+              home / "Documents", pathlib.Path("D:/AI"), pathlib.Path("E:/AI")):
+        if p.is_dir():
+            roots.append(p)
+    for letter in "CDEFGH":
+        q = pathlib.Path(f"{letter}:/soft")
+        if q.is_dir() and q not in roots:
+            roots.append(q)
+
+    found: dict[str, dict] = {}
+    t0 = time.time()
+    for root in roots:
+        base_depth = len(root.parts)
+        for dirpath, dirnames, filenames in os.walk(root):
+            if time.time() - t0 > budget:
+                break
+            depth = len(pathlib.Path(dirpath).parts) - base_depth
+            if depth >= 5:
+                dirnames[:] = []
+                continue
+            dirnames[:] = [d for d in dirnames if not _skip_dir(d)]
+            names = {x.lower() for x in filenames}
+            if "model.bin" in names:
+                p = pathlib.Path(dirpath)
+                found[str(p)] = {"kind": "whisper", "path": str(p), "name": p.name}
+            elif "config.json" in names and any(n.endswith(".safetensors") for n in names):
+                try:
+                    cfg_obj = json.loads((pathlib.Path(dirpath) / "config.json").read_text(encoding="utf-8"))
+                except Exception:
+                    cfg_obj = {}
+                arch = " ".join([str(x) for x in (cfg_obj.get("architectures") or [])] +
+                                [str(cfg_obj.get("model_type") or "")]).lower()
+                if "asr" in arch or "qwen3" in arch:
+                    p = pathlib.Path(dirpath)
+                    found[str(p)] = {"kind": "qwen", "path": str(p), "name": p.name}
+    return list(found.values())[:40]
+
+
 # ------------------------------ 对外接口 ------------------------------ #
 def backend() -> str:
-    return "qwen" if (CFG["asr"].get("backend") or "whisper").lower() == "qwen" else "whisper"
+    b = (CFG["asr"].get("backend") or "whisper").lower()
+    return b if b in ("whisper", "qwen", "cloud") else "whisper"
 
 
 def _too_quiet(pcm: bytes) -> bool:
@@ -311,12 +474,16 @@ def transcribe(pcm: bytes, sample_rate: int = 16000) -> str:
         return ""
     if _too_quiet(pcm):
         return ""
+    if backend() == "cloud":
+        return _cloud_transcribe(pcm, sample_rate)
     if backend() == "qwen":
         return _qwen_transcribe(pcm, sample_rate)
     return _whisper(pcm, sample_rate)
 
 
 def warmup() -> None:
+    if backend() == "cloud":        # 云端不用预热，也别去加载本地模型
+        return
     try:
         if backend() == "qwen":
             _qwen.ensure()
@@ -337,6 +504,12 @@ def reset() -> None:
 
 def status() -> dict:
     c = CFG["asr"]
+    if backend() == "cloud":
+        cc = cloud_cfg(c)
+        return {"backend": "cloud", "model": cc["model"], "base_url": cc["base_url"],
+                "key_hint": key_hint(cc["api_key"]), "custom": False,
+                "ready": bool(cc["base_url"] and cc["model"] and cc["api_key"]),
+                "loading": False, "load_s": 0, "error": ""}
     if backend() == "qwen":
         d = qwen_dir(c)
         preset = str(c.get("qwen_model") or "0.6B") in QWEN_MODELS
