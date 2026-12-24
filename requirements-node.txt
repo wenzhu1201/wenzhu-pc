@@ -1,0 +1,9 @@
+# 受控端（每台要被控制的电脑都要装）
+websockets>=12.0
+mss>=9.0.1
+pillow>=10.2
+pyautogui>=0.9.54
+psutil>=5.9
+pyperclip>=1.8.2
+pycaw>=20240210 ; platform_system == "Windows"
+comtypes>=1.2 ; platform_system == "Windows"

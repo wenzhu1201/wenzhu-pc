@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+*.spec
+
+# 运行时配置（含口令/IP，不进仓库）
+brain/config.json
+node/config.json
+*.bak
+*.bak-*
+
+# 日志与临时文件
+*.log
+*.tmp
+brain/log/
+brain/recs/
+brain/shots/
+brain/tts_cache/
+brain/voice/
+node/*.tmp
+
+# 虚拟环境与打包产物
+runtime/
+build/
+dist/
+
+# 系统
+Thumbs.db
+.DS_Store
+desktop.ini

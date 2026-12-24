@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>局域网电脑管家 · 控制台</title>
+<style>
+  :root{
+    --bg:#0b0d12; --panel:#141823; --panel2:#1b2030; --line:#242b3d;
+    --txt:#e8ecf5; --sub:#8a93a8; --accent:#4cc9f0; --accent2:#7b61ff;
+    --ok:#37d67a; --warn:#ffb648; --bad:#ff5d6c;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:radial-gradient(1200px 700px at 50% -10%,#16203a 0%,var(--bg) 60%);
+    color:var(--txt);font:14px/1.6 "Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+    display:flex;flex-direction:column;overflow:hidden;
+  }
+  header{
+    display:flex;align-items:center;gap:14px;padding:12px 20px;
+    border-bottom:1px solid var(--line);background:rgba(12,15,22,.7);backdrop-filter:blur(8px);
+  }
+  .logo{width:22px;height:22px;border-radius:50%;
+    background:radial-gradient(circle at 32% 28%,#bfefff,#38bdf8 45%,#5b3ff0 100%);
+    box-shadow:0 0 18px #38bdf8aa}
+  header b{font-weight:600;letter-spacing:.5px}
+  .meta{margin-left:auto;display:flex;gap:16px;color:var(--sub);font-size:12.5px}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--bad)}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+
+  main{flex:1;display:grid;grid-template-columns:250px 1fr 330px;min-height:0}
+
+  /* 左：电脑列表 */
+  aside{border-right:1px solid var(--line);padding:14px;overflow:auto;background:rgba(20,24,35,.55)}
+  aside h3{margin:2px 0 12px;font-size:12px;color:var(--sub);font-weight:600;letter-spacing:1px}
+  .pc{padding:10px 12px;border-radius:10px;border:1px solid transparent;cursor:pointer;margin-bottom:8px;
+      background:var(--panel);transition:.15s}
+  .pc:hover{border-color:#2f3a52}
+  .pc.sel{border-color:var(--accent);box-shadow:0 0 0 1px #4cc9f033 inset}
+  .pc .n{font-weight:600;font-size:13.5px}
+  .pc .i{color:var(--sub);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .empty{color:var(--sub);font-size:12.5px;padding:10px 2px;line-height:1.8}
+
+  /* 中：小球 + 对话 */
+  section.center{display:flex;flex-direction:column;min-width:0}
+  .stage{display:flex;align-items:center;gap:26px;padding:26px 28px 10px}
+  .orb-wrap{position:relative;width:132px;height:132px;flex:0 0 132px;display:grid;place-items:center}
+  .ring{position:absolute;inset:0;border-radius:50%;border:1px solid #4cc9f055;animation:pulse 2.6s ease-out infinite}
+  .ring:nth-child(2){animation-delay:.9s}
+  .ring:nth-child(3){animation-delay:1.8s}
+  @keyframes pulse{0%{transform:scale(.62);opacity:.9}100%{transform:scale(1.25);opacity:0}}
+  .orb{
+    width:96px;height:96px;border-radius:50%;
+    background:radial-gradient(circle at 34% 26%,#e8fbff 0%,#7fe3ff 22%,#3aa8ff 48%,#5b3ff0 82%,#2a1a6b 100%);
+    box-shadow:0 0 40px #3aa8ff77,inset -8px -12px 26px #1a0f4d88,inset 8px 8px 22px #ffffff44;
+    animation:breathe 4s ease-in-out infinite;transition:.3s;
+  }
+  @keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}
+  body[data-st=thinking] .orb{background:radial-gradient(circle at 34% 26%,#fff7e2,#ffd479 25%,#ffa73a 55%,#b45b00 90%);box-shadow:0 0 46px #ffa73a88,inset -8px -12px 26px #5a2d0088,inset 8px 8px 22px #ffffff44;animation:breathe 1.1s ease-in-out infinite}
+  body[data-st=listening] .orb{background:radial-gradient(circle at 34% 26%,#eafffb,#6effd0 22%,#26d3a4 50%,#0a7a63 92%);box-shadow:0 0 52px #26d3a499,inset -8px -12px 26px #043a2f88,inset 8px 8px 22px #ffffff44;animation:breathe 1.6s ease-in-out infinite}
+  body[data-st=speaking] .orb{background:radial-gradient(circle at 34% 26%,#fff0fb,#ff9ede 22%,#c455ff 52%,#5a1a9a 92%);box-shadow:0 0 50px #c455ff99,inset -8px -12px 26px #2d0a5588,inset 8px 8px 22px #ffffff44;animation:breathe 2.2s ease-in-out infinite}
+  .stage .info{min-width:0}
+  .stage .st{font-size:12px;color:var(--sub);letter-spacing:2px;text-transform:uppercase}
+  .stage .line{font-size:15px;margin-top:4px;color:#cfd8ea}
+  .stage .hint{font-size:12px;color:#5f6a82;margin-top:8px}
+
+  .log{flex:1;overflow:auto;padding:6px 28px 18px;display:flex;flex-direction:column;gap:12px}
+  .msg{max-width:min(680px,86%);padding:10px 14px;border-radius:14px;white-space:pre-wrap;word-break:break-word;font-size:14px}
+  .msg.me{align-self:flex-end;background:linear-gradient(135deg,#2d4b8f,#3a2a7a);border-bottom-right-radius:4px}
+  .msg.ai{align-self:flex-start;background:var(--panel2);border:1px solid var(--line);border-bottom-left-radius:4px}
+  .msg.tool{align-self:flex-start;background:transparent;border-left:2px solid #2f3a52;border-radius:0;
+            color:var(--sub);font-size:12.5px;padding:2px 0 2px 10px;max-width:100%}
+  .msg.err{align-self:flex-start;background:#3a1a20;color:#ffb3bb;border:1px solid #5b2530}
+  .msg .t{display:block;font-size:11px;color:#6f7a92;margin-top:6px}
+
+  .composer{display:flex;gap:10px;padding:14px 28px 18px;border-top:1px solid var(--line);background:rgba(12,15,22,.6)}
+  input[type=text]{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    color:var(--txt);padding:12px 14px;font-size:14px;outline:none}
+  input[type=text]:focus{border-color:#3a4a6b}
+  button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:12px;
+    padding:12px 18px;cursor:pointer;font-size:14px;transition:.15s}
+  button:hover{border-color:#3a4a6b}
+  button.pri{background:linear-gradient(135deg,#2f8fff,#6b46ff);border:none}
+  button.rec{border-color:#ff5d6c;color:#ffb3bb}
+  button.rec.on{background:#5b1c26;border-color:#ff5d6c}
+
+  /* 右：截屏 */
+  aside.right{border-right:none;border-left:1px solid var(--line);padding:14px;display:flex;flex-direction:column;gap:10px}
+  .shot{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;min-height:120px;
+        display:grid;place-items:center;color:#5f6a82;font-size:12.5px}
+  .shot img{width:100%;display:block;cursor:zoom-in}
+  .cap{font-size:11.5px;color:var(--sub)}
+  .keys{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px}
+  .keys button{padding:9px 8px;font-size:12.5px}
+
+  /* ---- 模型选择 ---- */
+  #model{background:var(--panel2);border:1px solid var(--line);border-radius:999px;
+    padding:5px 13px;font-size:12.5px;color:var(--txt);display:inline-flex;align-items:center;gap:6px}
+  #model:hover{border-color:var(--accent);color:#fff}
+  #model::after{content:"⌄";color:var(--accent);font-size:12px}
+  .mask{position:fixed;inset:0;background:#000000b3;display:none;place-items:center;z-index:50}
+  .mask.on{display:grid}
+  .dlg{width:min(780px,94vw);max-height:88vh;overflow:auto;background:var(--panel);
+    border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 60px #000a;padding:20px 22px}
+  .dlg h2{margin:0 0 4px;font-size:17px;font-weight:600}
+  .dlg .sub{color:var(--sub);font-size:12.5px;margin-bottom:14px}
+  .tabs{display:flex;gap:8px;margin-bottom:12px}
+  .tabs button{padding:8px 16px;border-radius:999px;font-size:13px}
+  .tabs button.on{background:linear-gradient(135deg,#2f8fff,#6b46ff);border:none}
+  .hgroup{font-size:12px;color:var(--sub);letter-spacing:1px;margin:14px 0 8px}
+  .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:8px}
+  .mbtn{text-align:left;padding:10px 12px;border-radius:10px;line-height:1.45;font-size:13px}
+  .mbtn b{display:block;font-weight:600}
+  .mbtn span{color:var(--sub);font-size:11.5px}
+  .mbtn.on{border-color:var(--accent);background:#182133;box-shadow:0 0 0 1px #4cc9f044 inset}
+  .mbtn:disabled{opacity:.42;cursor:not-allowed}
+  .row{display:flex;gap:10px;margin-top:10px}
+  .row label{flex:1;font-size:12px;color:var(--sub)}
+  .row input{width:100%;margin-top:4px;background:var(--panel2);border:1px solid var(--line);
+    border-radius:10px;color:var(--txt);padding:9px 11px;font-size:13px;outline:none}
+  .row input:focus{border-color:#3a4a6b}
+  .dlg .foot{display:flex;gap:10px;align-items:center;margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+  .dlg .note{flex:1;font-size:12.5px;color:var(--sub);line-height:1.5}
+  .dlg .note.ok{color:var(--ok)} .dlg .note.bad{color:var(--bad)}
+</style>
+</head>
+<body data-st="idle">
+<header>
+  <div class="logo"></div>
+  <b>局域网电脑管家</b>
+  <div class="meta">
+    <button id="model" title="点这里换模型：本地 Ollama 或云端 API">模型 …</button>
+    <span id="conn"><i class="dot"></i>未连接</span>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <h3>可控电脑</h3>
+    <div id="pcs"><div class="empty">还没有受控端连上来。<br>在要控制的电脑上跑 <code>node\start_node.bat</code>。</div></div>
+  </aside>
+
+  <section class="center">
+    <div class="stage">
+      <div class="orb-wrap">
+        <div class="ring"></div><div class="ring"></div><div class="ring"></div>
+        <div class="orb"></div>
+      </div>
+      <div class="info">
+        <div class="st" id="stLabel">IDLE</div>
+        <div class="line" id="line">说句话，或者下面打字。</div>
+        <div class="hint">头显里那个小球问的就是这里的大脑。</div>
+      </div>
+    </div>
+    <div class="log" id="log"></div>
+    <div class="composer">
+      <input id="inp" type="text" placeholder="比如：把我主力机上正在放的音乐暂停、截个屏给我看看" autocomplete="off">
+      <button class="pri" id="send">发送</button>
+      <button class="rec" id="mic" title="浏览器录一段话试试语音链路">🎙 说话</button>
+    </div>
+  </section>
+
+  <aside class="right">
+    <h3>最近截屏</h3>
+    <div class="shot" id="shot">还没有</div>
+    <div class="cap" id="shotCap"></div>
+    <h3 style="margin-top:8px">快捷</h3>
+    <div class="keys">
+      <button data-q="截个屏我看看">截屏</button>
+      <button data-q="把音量调到 30">音量 30</button>
+      <button data-q="列出所有电脑现在开着什么窗口">看窗口</button>
+      <button data-q="锁屏">锁屏</button>
+    </div>
+  </aside>
+</main>
+
+<div class="mask" id="mask">
+  <div class="dlg">
+    <h2>选大脑</h2>
+    <div class="sub" id="curLine">当前：…</div>
+    <div class="tabs">
+      <button data-tab="local" class="on">本地 Ollama</button>
+      <button data-tab="cloud">云端 API</button>
+      <button data-tab="asr">语音识别 ASR</button>
+    </div>
+
+    <div id="paneAsr" style="display:none">
+      <div class="hgroup" id="asrHint">头显说的话交给谁认字（点一个就切过去）</div>
+      <div class="mgrid" id="asrOpts"></div>
+      <div class="hgroup" style="margin-top:14px">列表里没有？用你自己电脑上的模型</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <select id="asrKind" style="flex:0 0 150px">
+          <option value="whisper">faster-whisper</option>
+          <option value="qwen">千问 Qwen3-ASR</option>
+        </select>
+        <input id="asrPath" placeholder="模型文件夹，例如 D:\models\faster-whisper-medium" style="flex:1 1 320px">
+        <input id="asrPy" placeholder="跑千问的 python.exe（whisper 不用填）" style="flex:1 1 260px">
+        <button id="asrProbe" class="mbtn" style="flex:0 0 80px">探一下</button>
+        <button id="asrApply" class="mbtn" style="flex:0 0 80px">用它</button>
+      </div>
+      <div class="hgroup" id="asrProbeMsg" style="color:#6b7280"></div>
+    </div>
+
+    <div id="paneLocal">
+      <div class="hgroup" id="scanHint">正在扫描局域网里的 Ollama …</div>
+      <div id="hosts"></div>
+    </div>
+
+    <div id="paneCloud" style="display:none">
+      <div class="hgroup">选一家（选完填 Key）</div>
+      <div class="mgrid" id="presets"></div>
+      <div class="row">
+        <label>接口地址 base_url<input id="fBase" placeholder="https://api.deepseek.com/v1"></label>
+      </div>
+      <div class="row">
+        <label>模型名<input id="fModel" placeholder="deepseek-chat"></label>
+        <label>API Key<input id="fKey" type="password" placeholder="sk-..."></label>
+      </div>
+      <div class="row">
+        <label>上下文 num_ctx（本地模型用）<input id="fCtx" value="4096"></label>
+        <label>温度<input id="fTemp" value="0.3"></label>
+      </div>
+    </div>
+
+    <div class="foot">
+      <div class="note" id="mNote"></div>
+      <button id="mTest">测试连通</button>
+      <button class="pri" id="mSave">保存并切换</button>
+      <button id="mClose">取消</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const logEl = $('#log');
+let sel = null, ws = null, micOn = false, media = null, chunks = [], recorder = null, streamRef = null;
+
+function addMsg(kind, text, note){
+  const d = document.createElement('div');
+  d.className = 'msg ' + kind;
+  d.textContent = text;
+  if(note){ const t = document.createElement('span'); t.className='t'; t.textContent = note; d.appendChild(t); }
+  logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
+  return d;
+}
+function setState(st, line){
+  document.body.dataset.st = st;
+  $('#stLabel').textContent = st.toUpperCase();
+  if(line) $('#line').textContent = line;
+}
+const LABEL = {idle:'待机', listening:'在听', thinking:'在想', speaking:'在说'};
+
+function connect(){
+  const tok = localStorage.getItem('lanToken') || window.__LAN_TOKEN__ || '';
+  const q = tok ? ('?token=' + encodeURIComponent(tok)) : '';
+  ws = new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws/console'+q);
+  ws.onopen = () => { $('#conn').innerHTML = '<i class="dot on"></i>已连接'; };
+  ws.onclose = ev => {
+    if(ev.code === 4001){
+      localStorage.removeItem('lanToken');
+      const t = prompt('口令不对。输入 brain/config.json 里的 server.token：');
+      if(t){ localStorage.setItem('lanToken', t.trim()); connect(); return; }
+    }
+    $('#conn').innerHTML = '<i class="dot"></i>断开，3 秒后重连';
+    setTimeout(connect, 3000);
+  };
+  ws.onerror = () => {};
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if(m.type === 'ready'){ $('#model').textContent = m.model; renderPcs(m.pcs); }
+    else if(m.type === 'nodes'){ renderPcs(m.pcs); }
+    else if(m.type === 'status'){ addMsg('tool', '· ' + m.text); }
+    else if(m.type === 'asr'){ if(m.text) addMsg('me', m.text); }
+    else if(m.type === 'state'){ setState(m.state, LABEL[m.state]); }
+    else if(m.type === 'reply'){
+      addMsg('ai', m.text, m.ms ? (m.ms+' ms') : '');
+      if(m.audio) playAudio(m.audio, m.mime);
+      setState('idle','说句话，或者下面打字。');
+    }
+    else if(m.type === 'shot'){ showShot(m.jpeg, m.pc); }
+  };
+}
+
+function playAudio(b64, mime){
+  try{
+    if(media){ media.pause(); }
+    media = new Audio('data:'+(mime||'audio/mpeg')+';base64,'+b64);
+    media.onplay = ()=> setState('speaking','在说');
+    media.onended = ()=> setState('idle','说句话，或者下面打字。');
+    media.play().catch(()=>{});
+  }catch(e){}
+}
+
+function renderPcs(pcs){
+  const box = $('#pcs');
+  if(!pcs || !pcs.length){
+    box.innerHTML = '<div class="empty">还没有受控端连上来。<br>在要控制的电脑上跑 <code>node\\start_node.bat</code>。</div>';
+    return;
+  }
+  box.innerHTML = '';
+  pcs.forEach(p => {
+    const d = document.createElement('div');
+    d.className = 'pc' + (sel===p.name?' sel':'');
+    d.innerHTML = `<div class="n"><i class="dot ${p.online?'on':''}"></i>${p.name}</div>
+      <div class="i">${p.ip||''} ${p.windows&&p.windows[0]?('· '+p.windows[0]):''}</div>`;
+    d.onclick = () => { sel = p.name; renderPcs(pcs); $('#inp').value = '@'+p.name+' '; $('#inp').focus(); };
+    box.appendChild(d);
+  });
+}
+
+function showShot(b64, pc){
+  if(!b64) return;
+  $('#shot').innerHTML = '<img src="data:image/jpeg;base64,'+b64+'">';
+  $('#shotCap').textContent = pc + ' · ' + new Date().toLocaleTimeString();
+  $('#shot').firstChild.onclick = () => window.open('data:image/jpeg;base64,'+b64);
+}
+
+function send(text){
+  if(!text || !ws || ws.readyState!==1) return;
+  if(sel && !text.startsWith('@')) text = '@' + sel + ' ' + text;
+  addMsg('me', text);
+  ws.send(JSON.stringify({type:'ask', text}));
+  setState('thinking','在想');
+}
+
+$('#send').onclick = () => { const v = $('#inp').value.trim(); $('#inp').value=''; send(v); };
+$('#inp').onkeydown = e => { if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); $('#send').click(); } };
+document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => send(b.dataset.q));
+
+/* ---- 网页端用浏览器麦克风试语音链路：录完把 PCM 发上去，跟头显走同一条路 ---- */
+$('#mic').onclick = async () => {
+  if(!micOn){
+    try{
+      streamRef = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+    }catch(e){ addMsg('err','拿不到麦克风：'+e.message); return; }
+    const ctx = new AudioContext({sampleRate:16000});
+    const src = ctx.createMediaStreamSource(streamRef);
+    const proc = ctx.createScriptProcessor(4096,1,1);
+    proc.onaudioprocess = ev => {
+      const f = ev.inputBuffer.getChannelData(0);
+      const pcm = new Int16Array(f.length);
+      for(let i=0;i<f.length;i++){ let s=Math.max(-1,Math.min(1,f[i])); pcm[i]= s<0? s*0x8000 : s*0x7fff; }
+      chunks.push(new Uint8Array(pcm.buffer));
+    };
+    src.connect(proc); proc.connect(ctx.destination);
+    recorder = {ctx, proc, src};
+    chunks = []; micOn = true;
+    $('#mic').classList.add('on'); $('#mic').textContent = '⏹ 停';
+    ws.send(JSON.stringify({type:'asr_start', sr:16000}));
+    setState('listening','在听…');
+  }else{
+    micOn = false;
+    $('#mic').classList.remove('on'); $('#mic').textContent = '🎙 说话';
+    try{ recorder.proc.disconnect(); recorder.src.disconnect(); recorder.ctx.close(); streamRef.getTracks().forEach(t=>t.stop()); }catch(e){}
+    const total = chunks.reduce((a,b)=>a+b.length,0);
+    const all = new Uint8Array(total); let o=0;
+    for(const c of chunks){ all.set(c,o); o+=c.length; }
+    if(total < 3200){ addMsg('err','太短了，再说长一点'); setState('idle',''); return; }
+    ws.send(all);
+    ws.send(JSON.stringify({type:'asr_end', sr:16000}));
+    setState('thinking','在想');
+  }
+};
+
+/* ---------------- 选大脑：本地 Ollama / 云端 API ---------------- */
+let mProv = 'ollama';
+
+function note(txt, cls){ const n = $('#mNote'); n.textContent = txt || ''; n.className = 'note' + (cls ? ' ' + cls : ''); }
+function markOn(btn){ document.querySelectorAll('.mbtn').forEach(b => b.classList.remove('on')); if(btn) btn.classList.add('on'); }
+function closeModel(){ $('#mask').classList.remove('on'); }
+function mBody(){
+  return {provider:mProv, base_url:$('#fBase').value.trim(), model:$('#fModel').value.trim(),
+          api_key:$('#fKey').value.trim(), num_ctx:$('#fCtx').value.trim(),
+          temperature:$('#fTemp').value.trim()};
+}
+
+async function openModel(){
+  $('#mask').classList.add('on'); note('');
+  try{
+    const d = await (await fetch('/api/llm')).json();
+    const c = d.current;
+    $('#curLine').textContent = '当前：' + (c.provider === 'ollama' ? '本地 Ollama' : '云端') + ' · ' + c.model
+      + (c.has_key ? ' · Key ' + (c.key_hint || '已存') : '');
+    $('#fBase').value = c.base_url || '';
+    $('#fModel').value = c.model || '';
+    $('#fKey').value = '';
+    $('#fKey').placeholder = c.has_key ? ('已存 ' + (c.key_hint || '') + '，留空不改') : 'sk-... 粘贴到这里';
+    $('#fCtx').value = c.num_ctx || 4096;
+    $('#fTemp').value = (c.temperature === undefined || c.temperature === null) ? '0.3' : c.temperature;
+    mProv = (c.provider === 'ollama') ? 'ollama' : 'openai';
+
+    const pbox = $('#presets'); pbox.innerHTML = '';
+    (d.cloud_presets || []).forEach(p => {
+      const b = document.createElement('button');
+      b.className = 'mbtn';
+      b.innerHTML = '<b>' + p.name + '</b><span>' + (p.base_url || '自己填地址') + '</span>';
+      b.onclick = () => {
+        mProv = 'openai'; markOn(b);
+        $('#fBase').value = p.base_url || '';
+        $('#fModel').value = p.model || '';
+        $('#fKey').focus();
+        note('已选 ' + p.name + '，把 API Key 填上，先点“测试连通”。');
+      };
+      pbox.appendChild(b);
+    });
+  }catch(e){ note('读配置失败：' + e.message, 'bad'); }
+
+  $('#scanHint').textContent = '正在扫描局域网里的 Ollama …';
+  $('#hosts').innerHTML = '';
+  try{
+    const s = await (await fetch('/api/llm/scan')).json();
+    const box = $('#hosts');
+    (s.hosts || []).forEach(h => {
+      const g = document.createElement('div');
+      const t = document.createElement('div'); t.className = 'hgroup';
+      t.textContent = h.label + ' · ' + (h.ok ? (h.models.length + ' 个模型') : ('连不上（' + (h.error || '').slice(0, 48) + '）'));
+      g.appendChild(t);
+      const grid = document.createElement('div'); grid.className = 'mgrid';
+      (h.models || []).forEach(m => {
+        const b = document.createElement('button');
+        b.className = 'mbtn';
+        b.innerHTML = '<b>' + m.name + '</b><span>' + h.label + ' · ' + m.size + 'G</span>';
+        b.onclick = () => {
+          mProv = 'ollama'; markOn(b);
+          $('#fBase').value = h.base_url; $('#fModel').value = m.name;
+          note('已选 ' + h.label + ' 的 ' + m.name + '。');
+        };
+        grid.appendChild(b);
+      });
+      if(!(h.models || []).length){
+        const e = document.createElement('div'); e.className = 'empty';
+        e.textContent = h.ok ? '这台没装模型' : '这台连不上（可能关机）';
+        grid.appendChild(e);
+      }
+      g.appendChild(grid); box.appendChild(g);
+    });
+    $('#scanHint').textContent = '点一个就是选它（写进 config.json，下次启动还是它）';
+  }catch(e){ $('#scanHint').textContent = '扫描失败：' + e.message; }
+  loadAsr();
+}
+
+/* ---------------- 语音识别：whisper / 千问 ---------------- */
+async function loadAsr(){
+  try{
+    const d = await (await fetch('/api/asr')).json();
+    const cur = d.current || {};
+    const box = $('#asrOpts'); box.innerHTML = '';
+    (d.options || []).forEach(o => {
+      // whisper 只有一档、选项里不带型号，所以只比后端；千问按 0.6B / 1.7B 比
+      const on = o.backend === cur.backend && (o.backend === 'whisper' || (o.model || '') === (cur.model || ''));
+      const b = document.createElement('button');
+      b.className = 'mbtn' + (on ? ' on' : '');
+      const m = o.label.match(/（(.+)）/);
+      b.innerHTML = '<b>' + o.label.split('（')[0] + '</b><span>' + (m ? m[1] : '') + '</span>';
+      b.onclick = async () => {
+        const body = {backend:o.backend};
+        if(o.backend === 'qwen') body.model = o.model;
+        note('正在切换语音识别…');
+        try{
+          const r = await (await fetch('/api/asr', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+          if(r.ok){ note('已切到 ' + o.label.split('（')[0] + '，后台正在加载', 'ok'); loadAsr(); }
+          else note('失败：' + r.error, 'bad');
+        }catch(e){ note('请求出错：' + e.message, 'bad'); }
+      };
+      box.appendChild(b);
+    });
+    const tail = cur.custom ? ((cur.qwen_dir || cur.model || '').split(/[\\/]/).filter(Boolean).pop() || '自定义') : '';
+    const st = cur.backend === 'qwen'
+      ? ((cur.custom ? '千问（自定义 ' + tail + '）' : '千问 Qwen3-ASR-' + (cur.qwen_model || '0.6B')) + (cur.ready ? ' 已就绪' : (cur.loading ? ' 加载中…' : ' 未启动')))
+      : ('faster-whisper ' + (cur.custom ? tail : (cur.model || 'small')) + (cur.ready ? ' 已就绪' : ' 未加载') + (cur.device ? '（' + cur.device + '）' : ''));
+    $('#asrHint').textContent = '当前：' + st + ' —— 点一个就切过去，写进 config.json';
+    if(!$('#asrPath').value && cur.custom) $('#asrPath').value = cur.qwen_dir || cur.model || '';
+    if(!$('#asrPy').value && cur.qwen_python) $('#asrPy').value = cur.qwen_python;
+    $('#asrKind').value = cur.backend || 'whisper';
+  }catch(e){ $('#asrHint').textContent = '读不到语音识别配置：' + e.message; }
+}
+
+$('#asrProbe').onclick = async () => {
+  const p = $('#asrPath').value.trim();
+  const box = $('#asrProbeMsg');
+  if(!p){ box.textContent = '先把模型文件夹的路径填上'; return; }
+  box.textContent = '正在探…';
+  try{
+    const r = await (await fetch('/api/asr/probe', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:p})})).json();
+    const info = (r && r.probe) || {};
+    box.textContent = (info.ok ? '✓ ' : '✗ ') + (info.detail || '');
+    if(info.ok && info.kind){ $('#asrKind').value = info.kind; }
+    if(info.ok && info.path) $('#asrPath').value = info.path;
+  }catch(e){ box.textContent = '探不通：' + e.message; }
+};
+
+$('#asrApply').onclick = async () => {
+  const p = $('#asrPath').value.trim();
+  const box = $('#asrProbeMsg');
+  if(!p){ box.textContent = '先把模型文件夹的路径填上'; return; }
+  const body = {backend: $('#asrKind').value, model: p};
+  if(body.backend === 'qwen' && $('#asrPy').value.trim()) body.qwen_python = $('#asrPy').value.trim();
+  box.textContent = '正在切，千问第一次要加载十几秒…';
+  try{
+    const r = await (await fetch('/api/asr', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+    if(r.ok){ box.textContent = '✓ 已经切过去了'; note('语音识别已换成你自己的模型', 'ok'); loadAsr(); }
+    else box.textContent = '✗ ' + (r.error || '切换失败');
+  }catch(e){ box.textContent = '✗ 请求出错：' + e.message; }
+};
+
+$('#model').onclick = () => openModel();
+$('#mClose').onclick = closeModel;
+$('#mask').onclick = e => { if(e.target.id === 'mask') closeModel(); };
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  const tab = b.dataset.tab;
+  $('#paneLocal').style.display = tab === 'local' ? '' : 'none';
+  $('#paneCloud').style.display = tab === 'cloud' ? '' : 'none';
+  $('#paneAsr').style.display = tab === 'asr' ? '' : 'none';
+  // 语音识别是点一下就生效的，底部那两个“测试/保存”对它没意义，藏掉免得误点
+  document.querySelector('.foot').style.visibility = tab === 'asr' ? 'hidden' : '';
+  if(tab === 'local') mProv = 'ollama';
+  if(tab === 'cloud') mProv = 'openai';
+});
+
+$('#mTest').onclick = async () => {
+  const b = mBody();
+  if(!b.model){ note('模型名还没填', 'bad'); return; }
+  note('正在连……'); $('#mTest').disabled = true;
+  try{
+    const r = await (await fetch('/api/llm/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b)})).json();
+    if(r.ok) note('通了 · ' + r.ms + ' ms · 它回：“' + (r.say || '') + '”', 'ok');
+    else note('不通：' + r.error, 'bad');
+  }catch(e){ note('请求出错：' + e.message, 'bad'); }
+  $('#mTest').disabled = false;
+};
+
+$('#mSave').onclick = async () => {
+  const b = mBody();
+  if(!b.model){ note('模型名还没填', 'bad'); return; }
+  note('正在切换……'); $('#mSave').disabled = true;
+  try{
+    const r = await (await fetch('/api/llm', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b)})).json();
+    if(r.ok){
+      $('#model').textContent = r.current.model;
+      note('已切到 ' + r.current.model + '（正在预热，第一句话可能慢几秒）', 'ok');
+      setTimeout(closeModel, 1200);
+    }else note('失败：' + r.error, 'bad');
+  }catch(e){ note('请求出错：' + e.message, 'bad'); }
+  $('#mSave').disabled = false;
+};
+
+connect();
+if(location.hash.indexOf('#model') === 0)
+  setTimeout(() => { openModel(); if(location.hash === '#model-cloud')
+    setTimeout(() => document.querySelector('.tabs button[data-tab=cloud]').click(), 900); }, 600);
+const t = setInterval(()=>{ if(ws && ws.readyState===1) ws.send('{"type":"get_state"}'); }, 8000);
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+{
+  "_说明": "复制成 config.json 再改，改完要重启 server.py。token 要和每台受控端 node/config.json 里的一致。",
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8770,
+    "beacon_port": 8771,
+    "token": "wenzhu-lan-token"
+  },
+  "llm": {
+    "provider": "ollama",
+    "base_url": "http://127.0.0.1:11434",
+    "model": "qwen3-vl:4b",
+    "api_key": "",
+    "temperature": 0.3,
+    "num_ctx": 4096,
+    "max_steps": 8,
+    "timeout": 180,
+    "keep_alive": "6h",
+    "think": false
+  },
+  "asr": {
+    "enabled": true,
+    "model": "small",
+    "device": "auto",
+    "compute_type": "auto",
+    "language": "zh",
+    "backend": "whisper",
+    "qwen_python": "",
+    "qwen_model": "0.6B",
+    "qwen_device": "cuda:0",
+    "qwen_dtype": "bfloat16"
+  },
+  "tts": {
+    "enabled": true,
+    "provider": "edge",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "rate": "+8%",
+    "gptsovits": {
+      "_说明": "provider 改成 gptsovits 就走自己的声音。ref_audio_path 填 10~20 秒干声的绝对路径，prompt_text 填那段话原文。",
+      "base_url": "http://127.0.0.1:9880",
+      "ref_audio_path": "D:\\voices\\my_ref_16k.wav",
+      "prompt_text": "这一段话就是你参考音频里说过的原话。",
+      "prompt_lang": "zh",
+      "text_lang": "zh",
+      "speed": 1.0,
+      "timeout": 60
+    }
+  },
+  "agent": {
+    "name": "文竹",
+    "system_prompt": "你是文竹，用户戴着 PICO 头显用说话跟你交流。回答必须短、口语化，一两句话说完；不要说自己是AI、语音助手或模型，不要自我介绍；不要给用户起名字，也不要编造称呼；不确定就说不确定；需要动手就直接调工具，不要反问要不要帮忙。",
+    "wake_words": [
+      "文竹"
+    ],
+    "wake_repeat": 2,
+    "wake_gap": 0.0,
+    "sleep_words": [
+      "退下",
+      "睡觉",
+      "睡吧",
+      "不用了",
+      "没事了",
+      "安静",
+      "别说话",
+      "再见",
+      "拜拜"
+    ],
+    "awake_timeout": 120,
+    "fillers": true
+  },
+  "wol": {}
+}

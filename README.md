@@ -1,0 +1,75 @@
+# 文竹 PC（电脑端）
+
+大脑 + 桌面控制台 + 受控端，三件套都在这个目录。
+
+- **大脑**（`brain/`）：一个本地 HTTP/WebSocket 服务（默认 `127.0.0.1:8770`），接大模型、认语音、合成语音、执行工具
+- **控制台**（`console/`）：真正的 Windows 窗口程序，显示状态、选模型、选语音识别、试一句话、看日志、一键启停
+- **受控端**（`node/`）：装在任何一台要被操作的电脑上，连回大脑执行"开程序、截屏、按键"这类动作
+
+## 装
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+它会建 `runtime\` 虚拟环境、装依赖、开防火墙端口 8770/8771。
+
+然后准备配置：
+
+```powershell
+copy brain\config.example.json brain\config.json
+copy node\config.example.json  node\config.json
+```
+
+`brain\config.json` 里主要改这几项：
+
+| 字段 | 说明 |
+|---|---|
+| `server.token` | 局域网口令，头和受控端都要一致 |
+| `llm.base_url` / `model` | Ollama 地址和模型名，或云端 OpenAI 兼容接口 |
+| `asr.backend` | `whisper` 或 `qwen`，也可以启动后在控制台里点 |
+| `tts.provider` | `edge`（系统声）或 `gptsovits`（自己的声音） |
+
+## 起
+
+```powershell
+启动文竹.bat
+```
+
+或者双击控制台 `文竹PC.exe`（没有的话用 PyInstaller 打包，见下），控制台会自己把大脑拉起来。
+
+## 控制台能干什么
+
+- **本机 / 局域网**：扫到哪台电脑上的 Ollama 有哪些模型，点一下换过去
+- **云端 / 自定义 OpenAI**：填 `base_url + 模型名 + API Key`，先探通再保存
+- **语音识别**：三档预置（faster-whisper small、千问 Qwen3-ASR 0.6B / 1.7B），也可以「自定义…」直接指自己硬盘上的模型文件夹（whisper 认 `model.bin`，千问认 `config.json` + `*.safetensors`，还能指定跑千问的 `python.exe`）
+- **试一句话**：等于对着头显说话，用来验证整条链路
+- **启停**：启动 / 重启 / 停止大脑，重启本机受控端
+
+## 受控端（其他电脑）
+
+```powershell
+node\install_node.bat      # 装依赖
+node\register_task.ps1     # 开机自启
+node\start_node.bat        # 立刻起一个
+```
+
+`node\config.json` 里 `token` 要和大脑一致；`brain` 留空就靠局域网 UDP 广播自动找。
+
+## 打包控制台
+
+```powershell
+runtime\Scripts\python.exe -m PyInstaller --noconfirm --onefile --noconsole ^
+  --name 文竹PC --icon dist\文竹.ico --distpath dist --workpath build\console ^
+  --specpath build console\wenzhu_console.py
+```
+
+## 依赖的模型（不在仓库里）
+
+| 用途 | 用什么 | 说明 |
+|---|---|---|
+| 对话/决策 | Ollama 任意模型 | 例 `qwen3-vl:4b`，也能接云端 |
+| 语音识别 | faster-whisper 或 千问 Qwen3-ASR | 有显卡自动走显卡，没有退 CPU |
+| 语音合成 | edge-tts（默认）/ GPT-SoVITS | 想用自己的声音才需要 GPT-SoVITS |
+
+千问 ASR 要用一个装好 `transformers>=4.58 + qwen-asr` 的 Python，在控制台「语音识别」页里指定那个 `python.exe` 就行。
