@@ -35,6 +35,11 @@ copy node\config.example.json  node\config.json
 | `tts.provider` | `edge`（系统声）或 `gptsovits`（自己的声音） |
 | `tts.gptsovits.dir` | 你自己 GPT-SoVITS 的目录（有 `api_v2.py` 的那层），控制台「自动检测」会自动填 |
 | `tts.gptsovits.ref_audio_path` | 参考干音，留空就用随包的 `voice\prompt.wav` |
+| `llm.ollama_hosts` | 除本机外还想让头显里能选的机器，例如 `[{"label":"3080Ti","base_url":"http://192.168.31.11:11434"}]`。**不给就只列本机** |
+
+> 模型列表和语音识别选项都是「这台电脑上真有什么就列什么」：本机 ollama 有几个模型就列几个；
+> 千问权重的目录和解释器不在、就不列千问；云端 Key 没填、就不列云端。
+> 换一个人装，他看到的是他自己电脑上的东西，不会出现别人的机器名或别人的模型名。
 
 ## 起
 
