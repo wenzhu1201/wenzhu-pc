@@ -30,20 +30,112 @@ from tkinter import ttk, messagebox, filedialog
 APP_TITLE = "文竹 PC"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
-BG = "#f4f5f7"
+BG = "#e4eae1"          # 窗口底：淡竹青灰，白卡才浮得起来
 CARD = "#ffffff"
-LINE = "#dfe3e8"
-TXT = "#1f2328"
-SUB = "#6b7280"
-ACCENT = "#1f6f5c"
-OK = "#12a150"
-WARN = "#e08700"
-BAD = "#e5484d"
+LINE = "#e6eae4"
+TXT = "#16201b"
+SUB = "#75807a"
+ACCENT = "#1f6e5a"
+ACCENT_D = "#175647"
+ACCENT_S = "#e9f2ee"
+OK = "#17a06a"
+WARN = "#d18a17"
+BAD = "#dc4c4c"
+DARK = "#122520"        # 顶部品牌条
+DARK_SOFT = "#1e3d34"   # 深底上的小胶囊
+DARK_TXT = "#dce9e3"
+DARK_SUB = "#8fb2a6"
 
 FONT = ("Microsoft YaHei UI", 10)
 FONT_S = ("Microsoft YaHei UI", 9)
 FONT_B = ("Microsoft YaHei UI", 10, "bold")
-FONT_T = ("Microsoft YaHei UI", 14, "bold")
+FONT_T = ("Microsoft YaHei UI", 16, "bold")     # 卡片里的主数字/主模型
+FONT_H = ("Microsoft YaHei UI", 10, "bold")     # 卡片标题
+FONT_H2 = ("Microsoft YaHei UI", 9, "bold")     # 表头/小标题
+FONT_MONO = ("Consolas", 9)
+
+
+def rr(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float, r: float, **kw):
+    """在 canvas 上画一个圆角矩形（平滑多边形凑出来的）。"""
+    pts = [
+        x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1, x2, y1, x2, y1 + r,
+        x2, y2 - r, x2, y2 - r, x2, y2, x2, y2, x2 - r, y2, x2 - r, y2,
+        x2 - r, y2, x1 + r, y2, x1 + r, y2, x1, y2, x1, y2, x1, y2 - r,
+        x1, y1 + r, x1, y1 + r, x1, y1, x1, y1, x1 + r, y1,
+    ]
+    return canvas.create_polygon(pts, smooth=True, **kw)
+
+
+class Chip(tk.Frame):
+    """深色条上的状态胶囊：一个小圆点 + 一行字。"""
+
+    def __init__(self, parent, text: str, bg: str = DARK_SOFT, fg: str = DARK_TXT,
+                 dot: str = "#7b8f87"):
+        super().__init__(parent, bg=bg)
+        self._bg, self._fg, self._dot, self._text = bg, fg, dot, text
+        self.cv = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0, height=30)
+        self.cv.pack()
+        self._render()
+
+    def _render(self) -> None:
+        cv = self.cv
+        tmp = cv.create_text(0, 0, text=self._text, font=FONT_S, anchor="nw")
+        x1, _y1, x2, _y2 = cv.bbox(tmp)
+        cv.delete(tmp)
+        tw = max(24, x2 - x1)
+        h, pad = 30, 13
+        w = pad + 7 + 9 + tw + pad
+        cv.configure(width=w, height=h)
+        cv.delete("all")
+        rr(cv, 0, 0, w - 1, h - 1, 15, fill=self._bg, outline="")
+        cv.create_oval(pad - 1, h / 2 - 3.5, pad + 6, h / 2 + 3.5, fill=self._dot, outline="")
+        cv.create_text(pad + 13, h / 2, text=self._text, anchor="w", font=FONT_S, fill=self._fg)
+
+    def set(self, text: str | None = None, dot: str | None = None,
+            fg: str | None = None) -> None:
+        if text is not None and text != self._text:
+            self._text = text
+        if dot is not None:
+            self._dot = dot
+        if fg is not None:
+            self._fg = fg
+        self._render()
+
+
+class RCard(tk.Frame):
+    """圆角面板：外面一圈填 outer 色当间距，里面放内容，标题在左上。"""
+
+    def __init__(self, parent, title: str = "", bg: str = CARD, outer: str = BG,
+                 radius: int = 18, shadow: str | None = "#dce3db", **kw):
+        super().__init__(parent, bg=outer, **kw)
+        self._bgc, self._outer, self._shadow = bg, outer, shadow
+        self.R = radius
+        self.cv = tk.Canvas(self, bg=outer, highlightthickness=0, bd=0)
+        self.cv.place(x=0, y=0, relwidth=1, relheight=1)
+        self.inner = tk.Frame(self, bg=bg)
+        self.head = None
+        if title:
+            fg = TXT if bg == CARD else "#e6f0eb"
+            self.head = tk.Frame(self.inner, bg=bg)
+            self.head.pack(fill="x", padx=18, pady=(15, 6))
+            tk.Label(self.head, text=title, bg=bg, fg=fg, font=FONT_H).pack(side="left")
+        self.body = tk.Frame(self.inner, bg=bg)
+        self.body.pack(fill="both", expand=True, padx=18, pady=(2 if title else 16, 16))
+        self._body = self.body          # 老代码里用的别名
+        self._head = self.head
+        self.bind("<Configure>", lambda _e: self._paint())
+
+    def _paint(self) -> None:
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 8 or h < 8:
+            return
+        r = self.R
+        self.cv.delete("all")
+        if self._shadow:
+            rr(self.cv, 2, 4, w - 2, h, r, fill=self._shadow, outline="")  # 极轻的落影
+        bottom = h - 3 if self._shadow else h - 1
+        rr(self.cv, 0, 0, w - 1, bottom, r, fill=self._bgc, outline="#dbe3d9")
+        self.inner.place(x=r, y=r, width=max(1, w - 2 * r), height=max(1, h - 2 * r))
 
 
 # --------------------------------------------------------------------------- #
@@ -83,7 +175,7 @@ def load_cfg() -> dict:
 CFG = load_cfg()
 SRV = CFG.get("server") or {}
 PORT = int(SRV.get("port") or 8770)
-TOKEN = SRV.get("token") or "wenzhu-lan-token"
+TOKEN = SRV.get("token") or "wenzhu-lan-8770"
 BASE = f"http://127.0.0.1:{PORT}"
 
 
@@ -202,117 +294,174 @@ class App:
         except Exception:
             pass
         st.configure(".", font=FONT, background=BG, foreground=TXT)
-        st.configure("TFrame", background=BG)
-        st.configure("Card.TFrame", background=CARD, relief="flat")
-        st.configure("TLabel", background=BG, foreground=TXT)
+        st.configure("TFrame", background=BG, borderwidth=0)
+        st.configure("Card.TFrame", background=CARD, relief="flat", borderwidth=0)
+        st.configure("TLabel", background=BG, foreground=TXT, borderwidth=0)
         st.configure("Card.TLabel", background=CARD, foreground=TXT)
         st.configure("Sub.Card.TLabel", background=CARD, foreground=SUB, font=FONT_S)
+        st.configure("H.Card.TLabel", background=CARD, foreground=SUB, font=FONT_S)
         st.configure("Title.TLabel", background=CARD, foreground=TXT, font=FONT_T)
-        st.configure("H.TLabel", background=CARD, foreground=SUB, font=("Microsoft YaHei UI", 9, "bold"))
-        st.configure("TButton", padding=(12, 6), font=FONT_S)
-        st.configure("Accent.TButton", padding=(14, 7), font=FONT_B,
-                     background=ACCENT, foreground="#ffffff", borderwidth=0)
-        st.map("Accent.TButton", background=[("active", "#19594b"), ("disabled", "#9fb6b0")])
-        st.configure("Ghost.TButton", padding=(10, 6), font=FONT_S, background="#eef0f3")
-        st.map("Ghost.TButton", background=[("active", "#e2e5ea")])
-        st.configure("TCombobox", padding=4)
-        st.configure("Treeview", background=CARD, fieldbackground=CARD, rowheight=26,
-                     font=FONT_S, borderwidth=0)
-        st.configure("Treeview.Heading", font=("Microsoft YaHei UI", 9, "bold"),
-                     background="#f0f2f4", foreground=SUB, relief="flat")
-        st.map("Treeview", background=[("selected", "#dcece7")], foreground=[("selected", TXT)])
+        st.configure("H.TLabel", background=CARD, foreground=TXT, font=FONT_H)
 
-    def _card(self, parent, title: str) -> ttk.Frame:
-        outer = ttk.Frame(parent, style="Card.TFrame")
-        outer.configure(borderwidth=1, relief="solid")
-        head = ttk.Frame(outer, style="Card.TFrame")
-        head.pack(fill="x", padx=14, pady=(12, 4))
-        ttk.Label(head, text=title, style="H.TLabel").pack(side="left")
-        body = ttk.Frame(outer, style="Card.TFrame")
-        body.pack(fill="both", expand=True, padx=14, pady=(0, 12))
-        outer._head = head  # type: ignore[attr-defined]
-        outer._body = body  # type: ignore[attr-defined]
+        # 按钮：直角棱角全部去掉，主操作实心竹青，次要浅灰底，停止用淡红
+        st.configure("TButton", padding=(13, 7), font=FONT_S, borderwidth=0,
+                     background="#eef1ec", foreground="#3b4741", relief="flat", focusthickness=0)
+        st.map("TButton", background=[("active", "#e4e8e2"), ("pressed", "#dbe0da")])
+        st.configure("Accent.TButton", padding=(18, 9), font=FONT_B, borderwidth=0,
+                     background=ACCENT, foreground="#ffffff", relief="flat", focusthickness=0)
+        st.map("Accent.TButton",
+               background=[("active", ACCENT_D), ("pressed", ACCENT_D), ("disabled", "#a8c1b8")],
+               foreground=[("disabled", "#f2f7f4")])
+        st.configure("Ghost.TButton", padding=(13, 7), font=FONT_S, borderwidth=0,
+                     background="#eff2ed", foreground="#3b4741", relief="flat", focusthickness=0)
+        st.map("Ghost.TButton", background=[("active", "#e3e8e1"), ("pressed", "#dbe0da")])
+        st.configure("Danger.TButton", padding=(13, 7), font=FONT_S, borderwidth=0,
+                     background="#fbeceb", foreground="#c53c3c", relief="flat", focusthickness=0)
+        st.map("Danger.TButton", background=[("active", "#f7dedc")])
+        st.configure("Dark.TButton", padding=(14, 7), font=FONT_S, borderwidth=0,
+                     background=DARK_SOFT, foreground=DARK_TXT, relief="flat", focusthickness=0)
+        st.map("Dark.TButton", background=[("active", "#264a3f")])
+
+        # 输入框：细边、内白、无立体感
+        for name in ("TEntry",):
+            st.configure(name, padding=8, fieldbackground="#f8faf7", foreground=TXT,
+                         bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, insertcolor=TXT,
+                         borderwidth=1, relief="flat")
+        st.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
+               darkcolor=[("focus", ACCENT)])
+        st.configure("TCombobox", padding=7, fieldbackground="#f8faf7", foreground=TXT,
+                     background="#eff2ed", bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                     arrowcolor=SUB, borderwidth=1, relief="flat")
+        st.map("TCombobox", fieldbackground=[("readonly", "#f8faf7")],
+               bordercolor=[("focus", ACCENT)], arrowcolor=[("active", ACCENT)])
+        self.root.option_add("*TCombobox*Listbox.background", CARD)
+        self.root.option_add("*TCombobox*Listbox.foreground", TXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT_S)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.font", FONT_S)
+
+        # 标签页：整块无边框，选中页浅绿底 + 竹青字
+        st.configure("TNotebook", background=CARD, borderwidth=0, tabmargins=(0, 2, 0, 8))
+        st.configure("TNotebook.Tab", padding=(16, 8), font=FONT_S, borderwidth=0,
+                     background="#f1f4ef", foreground=SUB,
+                     lightcolor="#f1f4ef", darkcolor="#f1f4ef", bordercolor="#f1f4ef",
+                     relief="flat", focusthickness=0)
+        st.map("TNotebook.Tab",
+               background=[("selected", "#d8ece3"), ("active", "#e7eee6")],
+               foreground=[("selected", ACCENT), ("active", "#43504a")],
+               lightcolor=[("selected", "#d8ece3")], darkcolor=[("selected", "#d8ece3")],
+               bordercolor=[("selected", "#d8ece3")],
+               expand=[("selected", (0, 0, 0, 0))])
+        try:
+            st.layout("TNotebook", [("TNotebook.client", {"sticky": "nswe"})])
+        except Exception:
+            pass
+
+        st.configure("TRadiobutton", background=CARD, foreground=TXT, font=FONT_S,
+                     focusthickness=0, borderwidth=0)
+        st.map("TRadiobutton", background=[("active", CARD)],
+               indicatorcolor=[("selected", ACCENT), ("!selected", "#cdd6cf")])
+
+        # 表格：去掉网格感，行高放松，表头变浅灰小字
+        st.configure("Treeview", background=CARD, fieldbackground=CARD, foreground="#2a352f",
+                     rowheight=32, font=FONT_S, borderwidth=0, relief="flat")
+        st.configure("Treeview.Heading", font=FONT_H2, background=CARD, foreground=SUB,
+                     relief="flat", borderwidth=0, padding=(6, 8))
+        st.map("Treeview.Heading", background=[("active", CARD)])
+        st.map("Treeview", background=[("selected", ACCENT_S)], foreground=[("selected", "#14332a")])
+        try:
+            st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        except Exception:
+            pass
+
+        st.configure("Vertical.TScrollbar", background="#e6eae4", troughcolor=BG, borderwidth=0,
+                     arrowsize=0, relief="flat", width=8)
+        st.map("Vertical.TScrollbar", background=[("active", "#d5dbd4")])
+        st.configure("Dark.Vertical.TScrollbar", background="#2b4a3f", troughcolor="#16211d",
+                     borderwidth=0, arrowsize=0, relief="flat", width=8)
+        st.map("Dark.Vertical.TScrollbar", background=[("active", "#35604f")])
+
+    def _card(self, parent, title: str) -> RCard:
+        outer = RCard(parent, title)
         return outer
 
     # ---------------------------- 界面 ---------------------------------- #
     def _build(self) -> None:
-        # 顶部条
-        top = tk.Frame(self.root, bg=CARD, height=64)
-        top.pack(fill="x", side="top")
-        top.pack_propagate(False)
-        tk.Frame(self.root, bg=LINE, height=1).pack(fill="x", side="top")
+        # 顶部：深色品牌条 + 状态胶囊
+        hero = tk.Frame(self.root, bg=DARK, height=78)
+        hero.pack(fill="x", side="top")
+        hero.pack_propagate(False)
 
-        tk.Label(top, text="文竹", bg=CARD, fg=TXT,
-                 font=("Microsoft YaHei UI", 17, "bold")).pack(side="left", padx=(20, 8), pady=12)
-        tk.Label(top, text="局域网电脑管家 · 控制台", bg=CARD, fg=SUB, font=FONT_S
-                 ).pack(side="left", pady=(22, 0))
+        left = tk.Frame(hero, bg=DARK)
+        left.pack(side="left", padx=(20, 0), pady=14)
+        logo = tk.Canvas(left, width=40, height=40, bg=DARK, highlightthickness=0, bd=0)
+        logo.pack(side="left", padx=(0, 12))
+        rr(logo, 1, 1, 38, 38, 12, fill=ACCENT, outline="")
+        logo.create_text(19.5, 20, text="文", fill="#ffffff", font=("Microsoft YaHei UI", 15, "bold"))
+        tk.Label(left, text=APP_TITLE, bg=DARK, fg="#ffffff",
+                 font=("Microsoft YaHei UI", 16, "bold")).pack(side="left")
+        tk.Label(left, text="局域网电脑管家 · 控制台", bg=DARK, fg=DARK_SUB, font=FONT_S
+                 ).pack(side="left", padx=(10, 0), pady=(5, 0))
 
-        right = tk.Frame(top, bg=CARD)
-        right.pack(side="right", padx=16, pady=10)
-        ttk.Button(right, text="打开网页版", style="Ghost.TButton",
-                   command=self.open_web).pack(side="right", padx=(8, 0))
+        right = tk.Frame(hero, bg=DARK)
+        right.pack(side="right", padx=(0, 20), pady=14)
+        ttk.Button(right, text="网页版", style="Dark.TButton",
+                   command=self.open_web).pack(side="right", padx=(10, 0))
 
-        # 状态灯
-        lights = tk.Frame(top, bg=CARD)
-        lights.pack(side="right", padx=8)
-        self.dot_brain = self._light(lights, "大脑")
-        self.dot_nodes = self._light(lights, "受控电脑")
-        self.dot_head = self._light(lights, "头显")
+        # 状态胶囊
+        lights = tk.Frame(hero, bg=DARK)
+        lights.pack(side="right", pady=14)
+        self.dot_brain = self._light(lights, "大脑 · 连接中")
+        self.dot_nodes = self._light(lights, "受控电脑 0/0")
+        self.dot_head = self._light(lights, "头显 未接入")
+
+        tk.Frame(self.root, bg=ACCENT, height=3).pack(fill="x", side="top")
 
         # 主体（先让底部按钮和日志占住底边，中间那块吃剩下的空间）
         self._build_footer()
         self._build_log()
 
-        body = ttk.Frame(self.root)
-        body.pack(fill="both", expand=True, padx=16, pady=(14, 8))
+        body = tk.Frame(self.root, bg=BG)
+        body.pack(fill="both", expand=True, padx=16, pady=(14, 4))
         body.columnconfigure(0, weight=56)
         body.columnconfigure(1, weight=44)
         body.rowconfigure(0, weight=1)
 
-        left = ttk.Frame(body)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
-        left.rowconfigure(0, weight=1)
-        left.columnconfigure(0, weight=1)
-        left.rowconfigure(0, weight=1)
-        left.columnconfigure(0, weight=1)
+        leftc = tk.Frame(body, bg=BG)
+        leftc.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+        leftc.rowconfigure(0, weight=1)
+        leftc.columnconfigure(0, weight=1)
 
-        right = ttk.Frame(body)
-        right.grid(row=0, column=1, sticky="nsew")
-        right.rowconfigure(0, weight=1)
-        right.rowconfigure(1, weight=0, minsize=180)
-        right.columnconfigure(0, weight=1)
+        rightc = tk.Frame(body, bg=BG)
+        rightc.grid(row=0, column=1, sticky="nsew")
+        rightc.rowconfigure(0, weight=1)
+        rightc.rowconfigure(1, weight=0, minsize=196)
+        rightc.columnconfigure(0, weight=1)
 
-        self._build_model(left)
-        self._build_pcs(right)
-        self._build_chat(right)
+        self._build_model(leftc)
+        self._build_pcs(rightc)
+        self._build_chat(rightc)
 
         self.set_hint("正在连后台…")
 
-    def _light(self, parent, name: str) -> dict:
-        box = tk.Frame(parent, bg=CARD)
-        box.pack(side="left", padx=9)
-        dot = tk.Canvas(box, width=9, height=9, bg=CARD, highlightthickness=0)
-        dot.pack(side="left", padx=(0, 6), pady=4)
-        c = dot.create_oval(1, 1, 8, 8, fill="#c9ced6", outline="")
-        lab = tk.Label(box, text=name, bg=CARD, fg=SUB, font=FONT_S)
-        lab.pack(side="left")
-        return {"canvas": dot, "oval": c, "label": lab}
+    def _light(self, parent, name: str) -> Chip:
+        chip = Chip(parent, name, bg=DARK_SOFT, fg=DARK_TXT, dot="#7b8f87")
+        chip.pack(side="left", padx=(0, 8))
+        return chip
 
-    def _light_set(self, light: dict, on: bool, text: str | None = None, warn: bool = False) -> None:
+    def _light_set(self, light: Chip, on: bool, text: str | None = None, warn: bool = False) -> None:
         color = BAD if (not on and not warn) else (WARN if warn else OK)
-        light["canvas"].itemconfig(light["oval"], fill=color)
-        if text is not None:
-            light["label"].configure(text=text)
+        light.set(text=text, dot=color)
 
     def _build_model(self, parent) -> None:
-        card = self._card(parent, "大脑用哪个模型 · 用谁的耳朵认字")
+        card = self._card(parent, "大脑模型 · 语音识别")
         card.grid(row=0, column=0, sticky="nsew")
         b = card._body  # type: ignore[attr-defined]
 
-        self.lbl_cur = ttk.Label(b, text="当前：—", style="Card.TLabel", font=FONT_B)
+        self.lbl_cur = ttk.Label(b, text="当前：—", style="Card.TLabel", font=FONT_T)
         self.lbl_cur.pack(anchor="w")
         self.lbl_cur_sub = ttk.Label(b, text="", style="Sub.Card.TLabel")
-        self.lbl_cur_sub.pack(anchor="w", pady=(2, 8))
+        self.lbl_cur_sub.pack(anchor="w", pady=(4, 12))
 
         nb = ttk.Notebook(b)
         nb.pack(fill="x")
@@ -320,7 +469,7 @@ class App:
 
         # ---- 本地（ollama） ----
         tab1 = ttk.Frame(nb, style="Card.TFrame")
-        nb.add(tab1, text=" 本机 / 3080Ti  ")
+        nb.add(tab1, text=" 本机 / 3080Ti ")
 
         self.cmb = ttk.Combobox(tab1, values=[], state="readonly", font=FONT_S)
         self.cmb.pack(fill="x", pady=(8, 0))
@@ -342,7 +491,7 @@ class App:
 
         # ---- 云端 / 自定义 ----
         tab2 = ttk.Frame(nb, style="Card.TFrame")
-        nb.add(tab2, text=" 云端 / 自定义 OpenAI  ")
+        nb.add(tab2, text=" 云端 / 自定义 OpenAI ")
         tab2.columnconfigure(1, weight=1)
 
         ttk.Label(tab2, text="服务商", style="Sub.Card.TLabel").grid(
@@ -383,7 +532,7 @@ class App:
 
         # ---- 语音识别（听谁的耳朵） ----
         tab3 = ttk.Frame(nb, style="Card.TFrame")
-        nb.add(tab3, text=" 语音识别  ")
+        nb.add(tab3, text=" 语音识别 ")
         ttk.Label(tab3, text="头显说的话交给谁认字", style="Sub.Card.TLabel").pack(
             anchor="w", pady=(10, 4))
         self.cmb_asr = ttk.Combobox(tab3, values=[], state="readonly", font=FONT_S)
@@ -438,54 +587,67 @@ class App:
         vs.pack(side="right", fill="y")
 
     def _build_chat(self, parent) -> None:
-        card = self._card(parent, "在这儿试一句话（等于对着头显说话）")
+        card = self._card(parent, "试一句话（等于对着头显说话）")
         card.grid(row=0, column=0, sticky="nsew")
         b = card._body  # type: ignore[attr-defined]
 
-        out_wrap = tk.Frame(b, bg=CARD)
-        out_wrap.pack(fill="both", expand=True)
-        self.chat_out = tk.Text(out_wrap, bg="#fbfcfd", fg=TXT, font=FONT_S, wrap="word",
-                                relief="flat", highlightthickness=1,
-                                highlightbackground=LINE, padx=10, pady=8, height=14, width=30)
-        cs = ttk.Scrollbar(out_wrap, orient="vertical", command=self.chat_out.yview)
+        panel = RCard(b, bg="#f6f9f4", outer=CARD, radius=12, shadow=None)
+        panel.pack(fill="both", expand=True)
+        panel.body.pack_configure(padx=14, pady=12)
+        self.chat_out = tk.Text(panel.body, bg="#f6f9f4", fg="#2b352f", font=FONT_S, wrap="word",
+                                relief="flat", highlightthickness=0, bd=0,
+                                padx=0, pady=0, height=14, width=30,
+                                spacing1=3, spacing3=6,
+                                insertbackground=TXT, selectbackground=ACCENT_S)
+        self.chat_out.tag_configure("who", foreground=ACCENT, font=FONT_H2)
+        self.chat_out.tag_configure("me", foreground="#8a958e", font=FONT_H2)
+        cs = ttk.Scrollbar(panel.body, orient="vertical", command=self.chat_out.yview)
         self.chat_out.configure(yscrollcommand=cs.set, state="disabled")
         self.chat_out.pack(side="left", fill="both", expand=True)
-        cs.pack(side="right", fill="y")
+        cs.pack(side="right", fill="y", padx=(8, 0))
 
-        row = ttk.Frame(b, style="Card.TFrame")
-        row.pack(fill="x", pady=(10, 0))
+        row = tk.Frame(b, bg=CARD)
+        row.pack(fill="x", pady=(12, 0))
         self.ent = ttk.Entry(row, font=FONT)
-        self.ent.pack(side="left", fill="x", expand=True, ipady=4)
+        self.ent.pack(side="left", fill="x", expand=True, ipady=3)
         self.ent.bind("<Return>", lambda e: self.send_chat())
         self.btn_send = ttk.Button(row, text="发送", style="Accent.TButton", command=self.send_chat)
-        self.btn_send.pack(side="left", padx=(8, 0))
+        self.btn_send.pack(side="left", padx=(10, 0))
 
         self._chat_line("系统", "试试「打开记事本」「截个屏」「把 3080Ti 上的微信打开」。")
 
     def _build_log(self) -> None:
-        card = self._card(self.root, "大脑日志")
-        card.pack(fill="x", side="bottom", padx=16, pady=(0, 8))
+        holder = tk.Frame(self.root, bg=BG, height=262)
+        holder.pack(fill="x", side="bottom", padx=16, pady=(0, 8))
+        holder.pack_propagate(False)
+
+        card = self._card(holder, "大脑日志")
+        card.pack(fill="both", expand=True)
         b = card._body  # type: ignore[attr-defined]
-        wrap = tk.Frame(b, bg=CARD)
-        wrap.pack(fill="both", expand=True)
-        self.log_txt = tk.Text(wrap, bg="#1e2227", fg="#c9d1d9", font=("Consolas", 9),
-                               wrap="none", relief="flat", height=7, padx=10, pady=6)
-        ls = ttk.Scrollbar(wrap, orient="vertical", command=self.log_txt.yview)
+        panel = RCard(b, bg="#16211d", outer=CARD, radius=12, shadow=None)
+        panel.pack(fill="both", expand=True)
+        panel.body.pack_configure(padx=12, pady=10)
+        self.log_txt = tk.Text(panel.body, bg="#16211d", fg="#c3d5cd", font=FONT_MONO,
+                               wrap="none", relief="flat", highlightthickness=0, bd=0,
+                               height=4, padx=0, pady=2, spacing1=1, spacing3=1,
+                               insertbackground="#c3d5cd", selectbackground="#2f5b4d")
+        ls = ttk.Scrollbar(panel.body, orient="vertical", style="Dark.Vertical.TScrollbar",
+                           command=self.log_txt.yview)
         self.log_txt.configure(yscrollcommand=ls.set, state="disabled")
-        self.log_txt.pack(side="left", fill="both", expand=True)
-        ls.pack(side="right", fill="y")
+        self.log_txt.pack(side="left", fill="x")
+        ls.pack(side="right", fill="y", padx=(8, 0))
 
     def _build_footer(self) -> None:
         bar = tk.Frame(self.root, bg=BG)
-        bar.pack(fill="x", side="bottom", padx=16, pady=(0, 12))
+        bar.pack(fill="x", side="bottom", padx=16, pady=(2, 12))
         ttk.Button(bar, text="启动大脑", style="Accent.TButton",
                    command=lambda: self.bg(self.start_brain)).pack(side="left")
         ttk.Button(bar, text="重启", style="Ghost.TButton",
                    command=lambda: self.bg(self.restart_brain)).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="停止", style="Ghost.TButton",
+        ttk.Button(bar, text="停止", style="Danger.TButton",
                    command=lambda: self.bg(self.stop_brain)).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="重启本机受控端", style="Ghost.TButton",
-                   command=lambda: self.bg(self.restart_node)).pack(side="left", padx=(18, 0))
+                   command=lambda: self.bg(self.restart_node)).pack(side="left", padx=(16, 0))
 
         self.lbl_status = tk.Label(bar, text="", bg=BG, fg=SUB, font=FONT_S, anchor="e")
         self.lbl_status.pack(side="right")
@@ -524,9 +686,15 @@ class App:
         self.lbl_status.configure(text=text, fg=color)
 
     def _chat_line(self, who: str, text: str) -> None:
+        tag = "who" if who in ("系统", "文竹") else "me"
         self.chat_out.configure(state="normal")
-        self.chat_out.insert("end", f"{who}：{text}\n")
-        self.chat_out.see("end")
+        self.chat_out.insert("end", f"{who}", tag)
+        self.chat_out.insert("end", f"　{text}\n")
+        rows = int(self.chat_out.index("end-1c").split(".")[0])
+        if rows <= 13:
+            self.chat_out.yview_moveto(0)
+        else:
+            self.chat_out.see("end")
         self.chat_out.configure(state="disabled")
 
     def refresh_state(self) -> None:
@@ -613,6 +781,7 @@ class App:
             self.log_txt.delete("1.0", "end")
             self.log_txt.insert("end", txt)
             self.log_txt.see("end")
+            self.log_txt.yview(self.log_txt.index("@0,0"))   # 顶到整行，别露出半行字
             self.log_txt.configure(state="disabled")
 
     # ---------------------------- 模型 ---------------------------------- #
@@ -847,11 +1016,19 @@ class App:
         """让用户直接指自己硬盘上的语音模型文件夹（不用非得是我们预置的那三档）。"""
         win = tk.Toplevel(self.root)
         win.title("用自己的语音模型")
-        win.configure(bg=BG)
+        win.configure(bg=CARD)
         win.transient(self.root)
         win.resizable(False, False)
-        frm = ttk.Frame(win, padding=16)
-        frm.pack(fill="both", expand=True)
+
+        head = tk.Frame(win, bg=CARD)
+        head.pack(fill="x", padx=22, pady=(20, 0))
+        tk.Label(head, text="用你自己的语音模型", bg=CARD, fg=TXT,
+                 font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
+        tk.Label(head, text="指到硬盘上的模型文件夹就行，不一定非得用我们预置的那三档",
+                 bg=CARD, fg=SUB, font=FONT_S).pack(anchor="w", pady=(5, 0))
+
+        frm = tk.Frame(win, bg=CARD)
+        frm.pack(fill="both", expand=True, padx=22, pady=(14, 20))
 
         kind = tk.StringVar(value=(default or "whisper"))
         path_var = tk.StringVar()
