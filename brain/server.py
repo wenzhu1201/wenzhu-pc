@@ -166,11 +166,16 @@ class Session:
         self.last = 0.0             # 最近一次有效交互的时间戳
         self.last_partial = 0.0     # 上一遍"文竹"的时间（双词唤醒用：分开说两遍也算）
 
+    MAX_HIST_CHARS = 5000       # 历史按字符预算裁：4B 小模型上下文被撑满会吐空话
+
     def add(self, role: str, content: str, **extra) -> None:
         m = {"role": role, "content": content}
         m.update(extra)
         self.history.append(m)
-        self.history = self.history[-40:]
+        self.history = self.history[-24:]
+        while len(self.history) > 1 and \
+                sum(len(x.get("content") or "") for x in self.history) > self.MAX_HIST_CHARS:
+            self.history.pop(0)
         while self.history and self.history[0]["role"] in ("tool", "assistant") and \
                 self.history[0].get("tool_calls") is not None:
             self.history.pop(0)
@@ -233,6 +238,14 @@ class Agent:
                 sess.add("assistant", msg)
                 return msg
 
+            if not (resp["content"] or "").strip() and not resp["tool_calls"]:
+                # 上下文被撑满时小模型会吐空：退成「系统提示 + 这一句」再问一次
+                print("[llm] 吐空了，缩短上下文重试")
+                try:
+                    resp = await self.llm.chat([msgs[0], {"role": "user", "content": text}], TOOLS)
+                except LLMError as exc:
+                    print(f"[llm] 重试失败：{exc}")
+
             if resp["tool_calls"]:
                 msgs.append({"role": "assistant", "content": resp["content"] or "",
                              "tool_calls": resp["tool_calls"]})
@@ -248,7 +261,7 @@ class Agent:
                     sess.add("tool", blob, tool_call_id=tc["id"])
                 continue
 
-            answer = resp["content"] or "嗯……我没想好怎么回。"
+            answer = resp["content"] or "没听清，你再说一遍？"
             print(f"[llm] 回：{answer[:80]}")
             sess.add("assistant", answer)
             return answer
