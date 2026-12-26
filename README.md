@@ -8,6 +8,8 @@
 
 ![语音识别：三档预置（faster-whisper small、千问 0.6B / 1.7B），有显卡走显卡、没有退 CPU；也可以切云端接口](docs/screenshots/pc3.png)
 
+![语音合成 · 声音：念白固定就是你自己的声音（9880 已连上），这里只填 GPT-SoVITS 的地址和它的目录，没有别的音色可选](docs/screenshots/pc4.png)
+
 头显里的画面（`xr1`~`xr3`）也放在这个目录，配套仓库见下。
 
 > 头显端（PICO 里的那颗 3D 小球）在另一个仓库：[**文竹 XR**](https://github.com/wenzhu1201/wenzhu-xr)
