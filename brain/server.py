@@ -1081,6 +1081,32 @@ def _count_wake(said: str) -> int:
     return n
 
 
+def _wake_leading_count(said: str) -> int:
+    """只数句首连着的那一串称呼（「文竹」「文竹文竹」）。
+
+    句中的「文竹」（我是文竹 / 文竹这个软件 / 我说文竹文竹）一律不算——
+    这些话是在跟别人说、在录节目，不是在叫它。
+    """
+    s = said or ""
+    n = 0
+    for _ in range(8):
+        s = s.lstrip(" 　，,。.!！?？、~…\t\n")
+        hit = ""
+        for w in sorted(_wake_words(), key=len, reverse=True):
+            if s.lower().startswith(w):
+                hit = w
+                break
+        if not hit:
+            return n
+        tail = s[len(hit):]
+        nxt = tail[:1]
+        if nxt and nxt.isascii() and nxt.isalnum():
+            return n                 # 「文竹hero」「wenzhuhero」是机器名，不算叫它
+        n += 1
+        s = tail
+    return n
+
+
 def _strip_leading_wake(text: str) -> str:
     """只剥句首那一串称呼，正文里的「文竹」不动。
 
@@ -1141,21 +1167,19 @@ async def headset_turn(sess: Session, text: str, emit) -> None:
 
     hit = next((w for w in _wake_words() if w in said), "")
     if not sess.awake:
-        n_wake = _count_wake(said)
-        want = _wake_repeat()
-        # 「文竹文竹」一口气说两遍，和「文竹…（顿一下）…文竹」分开说两遍，都算叫到
-        twice = n_wake >= want
-        if not twice and n_wake == 1 and sess.last_partial and now - sess.last_partial <= _wake_gap():
-            twice = True
+        # 只数句首那一串称呼。「大家好，我是文竹，我在录节目」里的「文竹」是句中提及，
+        # 不是在叫它，一个都不算；录节目、跟别人解释软件时提到名字也不会误醒。
+        n_lead = _wake_leading_count(said)
+        rest_now = _squash(_strip_leading_wake(text))
+        pure_call = n_lead >= 1 and len(rest_now) < 2      # 整段只有名字：「文竹」「文竹文竹」
+        twice = n_lead >= _wake_repeat() or pure_call
         if not twice:
-            sess.last_partial = now if n_wake == 1 else 0.0
-            if n_wake == 1:
-                print(f"[wake] 叫了一遍「{said}」，再叫一遍才醒")
+            if n_lead == 1:
+                print(f"[wake] 句首只叫了一遍「{said}」，再叫一遍才醒")
             else:
                 print(f"[wake] 没叫它（听到「{said}」），不出声")
             await emit({"type": "state", "state": "idle"})     # 没叫它，当没听见
             return
-        sess.last_partial = 0.0
         sess.awake = True
         sess.last = now
         await emit({"type": "wake", "on": True})
