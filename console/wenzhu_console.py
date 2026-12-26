@@ -373,6 +373,41 @@ def ps(cmd: str, timeout: float = 30.0) -> str:
     return (p.stdout or "") + (p.stderr or "")
 
 
+def read_log_tail(path: str, n: int = 200) -> list[str]:
+    """读日志最后 n 行。
+
+    同一个日志文件里可能新老两种编码混着（老版本后台用 GBK 写，新版是 UTF-8），整体按
+    一种编码解就会满屏"����"。这里一行一行试：UTF-8 → GBK → 替换符兜底。
+    """
+    with open(path, "rb") as f:
+        raw = f.read()
+    if not raw:
+        return []
+    chunk = raw[-262144:]
+    if len(raw) > len(chunk):
+        cut = chunk.find(b"\n")
+        chunk = chunk[cut + 1:] if cut >= 0 else chunk   # 尾部截断可能切半行
+    out: list[str] = []
+    for line in chunk.splitlines(keepends=True):
+        for enc in ("utf-8", "gbk"):
+            try:
+                out.append(line.decode(enc))
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            out.append(line.decode("utf-8", errors="replace"))
+    return out[-n:]
+
+
+def utf8_env() -> dict:
+    """给子进程加 UTF-8 环境：不然 Windows 下 Python 默认按 GBK 写日志，读出来就是乱码。"""
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
 # --------------------------------------------------------------------------- #
 def main() -> None:
     if os.name == "nt":
@@ -1035,8 +1070,7 @@ class App:
         def job():
             lines: list[str] = []
             try:
-                with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
-                    lines = f.readlines()[-200:]
+                lines = read_log_tail(LOG_PATH, 200)
             except Exception:
                 pass
             head = any("[headset] 接入" in ln for ln in lines[-60:])
@@ -1928,9 +1962,17 @@ class App:
             return
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         err = os.path.join(BRAIN_DIR, "log", "server.err.log")
+        # 老日志是 GBK 写的：换 UTF-8 之前先挪走，别让同一个文件里混两种编码
+        for f in (LOG_PATH, err):
+            try:
+                if os.path.isfile(f) and os.path.getsize(f) > 0:
+                    os.replace(f, f + ".old")
+            except Exception:
+                pass
         with open(LOG_PATH, "ab") as fo, open(err, "ab") as fe:
             p = subprocess.Popen([py, "-u", "server.py"], cwd=BRAIN_DIR,
-                                 stdout=fo, stderr=fe, creationflags=CREATE_NO_WINDOW)
+                                 stdout=fo, stderr=fe, creationflags=CREATE_NO_WINDOW,
+                                 env=utf8_env())
         self.spawned_pid = p.pid
         self.post(lambda: self.set_hint("正在起后台…", WARN))
         for _ in range(40):
@@ -1980,7 +2022,7 @@ class App:
                 subprocess.Popen([RUNTIME_PY, "-u", "agent.py", "--brain", f"127.0.0.1:{PORT}",
                                   "--name", "wenzhuhero"],
                                  cwd=NODE_DIR, stdout=fo, stderr=subprocess.STDOUT,
-                                 creationflags=CREATE_NO_WINDOW)
+                                 creationflags=CREATE_NO_WINDOW, env=utf8_env())
             for _ in range(15):
                 time.sleep(1)
                 try:
