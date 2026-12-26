@@ -2,9 +2,13 @@
 
 **当前版本：1.4**（2026-12-26）：控制台换新外观（深海蓝 + 圆角卡片 + 胶囊按钮），语音识别可选云端接口、可自动扫本机已有模型；「语音合成 · 声音」页能自动检测并一键拉起你自己的 GPT-SoVITS，**念白只用你自己的声音**（系统女声已移除，没起来就不出声，启动时自动拉起并预热）；大脑日志统一 UTF-8，旧日志也能正确显示。
 
-| 本机 / 局域网 · 大模型 | 云端 / 自定义 OpenAI | 语音识别 |
-|---|---|---|
-| ![pc1](screenshots/pc1.png) | ![pc2](screenshots/pc2.png) | ![pc3](screenshots/pc3.png) |
+![本机 / 局域网：扫到哪台电脑上的 Ollama 有哪些模型就列哪些，选一个点「应用」立刻切过去，不用重启](docs/screenshots/pc1.png)
+
+![云端 / 自定义 OpenAI：DeepSeek 这类接口填服务商、地址、模型名、Key，先探通再保存](docs/screenshots/pc2.png)
+
+![语音识别：三档预置（faster-whisper small、千问 0.6B / 1.7B），有显卡走显卡、没有退 CPU；也可以切云端接口](docs/screenshots/pc3.png)
+
+头显里的画面（`xr1`~`xr3`）也放在这个目录，配套仓库见下。
 
 > 头显端（PICO 里的那颗 3D 小球）在另一个仓库：[**文竹 XR**](https://github.com/wenzhu1201/wenzhu-xr)
 
