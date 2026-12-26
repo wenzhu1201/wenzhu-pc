@@ -466,10 +466,12 @@ class App:
         self.root.geometry(f"{w}x{h}+{x}+{y}")
         self.root.minsize(980, 620)
         self.root.resizable(True, True)
-        # 一打开就压在所有窗口最上层（常被别的窗口盖住就找不着了）；顶部有「置顶」可取消
+        # 只在打开这一下浮到最上层让你看见，2.5 秒后自动落回普通层，
+        # 免得一直压着后面要打开的浏览器/记事本（要常驻置顶就勾顶部「置顶」）
         try:
             self.root.attributes("-topmost", True)
-            self.root.after(300, self.root.lift)
+            self.root.lift()
+            self.root.after(2500, self._settle_top)
         except Exception:
             pass
         if os.path.isfile(ICON_PATH):
@@ -486,6 +488,7 @@ class App:
         self.model_map: dict[str, tuple[str, str]] = {}
         self.busy = False
         self.spawned_pid: int | None = None
+        self.pin_var = tk.BooleanVar(value=False)     # 默认不常驻置顶
 
         self._style()
         self.asr_py = ""
@@ -630,11 +633,11 @@ class App:
         right.pack(side="right")
         btn(right, text="网页版", style="Dark.TButton",
                    command=self.open_web).pack(side="right")
-        self.pin_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(right, text="置顶", variable=self.pin_var, command=self._toggle_pin,
+        self.pin_var_ui = tk.Checkbutton(right, text="置顶", variable=self.pin_var, command=self._toggle_pin,
                        bg=DARK, fg=DARK_SUB, selectcolor=DARK, activebackground=DARK,
                        activeforeground="#ffffff", bd=0, highlightthickness=0,
-                       font=FONT_S, cursor="hand2").pack(side="right", padx=(0, 10), pady=(1, 0))
+                       font=FONT_S, cursor="hand2")
+        self.pin_var_ui.pack(side="right", padx=(0, 10), pady=(1, 0))
 
         # 状态胶囊
         lights = tk.Frame(hero.body, bg=DARK)
@@ -2061,6 +2064,14 @@ class App:
                     return
             self.post(lambda: self.set_hint("受控端没连上，看 node\\node.out.log", WARN))
         threading.Thread(target=job, daemon=True).start()
+
+    def _settle_top(self) -> None:
+        """只置顶打开这一下：没勾「置顶」就自动落回普通层，之后的软件该谁在上谁在上。"""
+        try:
+            if not self.pin_var.get():
+                self.root.attributes("-topmost", False)
+        except Exception:
+            pass
 
     def _toggle_pin(self) -> None:
         try:
