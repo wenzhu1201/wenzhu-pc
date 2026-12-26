@@ -1062,6 +1062,34 @@ def _count_wake(said: str) -> int:
     return n
 
 
+def _strip_leading_wake(text: str) -> str:
+    """只剥句首那一串称呼，正文里的「文竹」不动。
+
+    「打开文竹hero这台电脑的记事本」里的「文竹hero」是机器名，整句替换会把「文竹」吃掉，
+    只剩「hero这台电脑的记事本」，大模型就认不出是哪台机器了。名字后面紧跟英文/数字的
+    （文竹hero、文竹XR、wenzhuhero）一律当名字，不剥。
+    """
+    s = (text or "").strip()
+    words = sorted(_wake_words(), key=len, reverse=True)
+    for _ in range(6):
+        s2 = s.lstrip(" ，,。.!！?？、~…\t\n")
+        hit = ""
+        for w in words:
+            if s2.lower().startswith(w):
+                hit = w
+                break
+        if not hit:
+            s = s2
+            break
+        tail = s2[len(hit):]
+        nxt = tail[:1]
+        if nxt and nxt.isascii() and nxt.isalnum():
+            s = s2                 # 「文竹hero」「wenzhuhero」是名字，不是称呼
+            break
+        s = tail
+    return s.strip(" ，,。.!！?？、~…")
+
+
 def _sleep_words() -> tuple[str, ...]:
     return tuple(CFG["agent"].get("sleep_words") or
                  ["退下", "睡觉", "睡吧", "不用了", "没事了", "安静", "别说话", "再见", "拜拜"])
@@ -1110,11 +1138,10 @@ async def headset_turn(sess: Session, text: str, emit) -> None:
         sess.awake = True
         sess.last = now
         await emit({"type": "wake", "on": True})
-        rest = said
-        for w in _wake_words():
-            rest = rest.replace(w, "")
+        rest_raw = _strip_leading_wake(text)
+        rest = _squash(rest_raw)
         if len(rest) >= 2:                                      # 「文竹文竹，截个屏」一口气说完的
-            text = rest
+            text = rest_raw
         else:
             await emit({"type": "asr", "text": "文竹文竹"})
             await say_short(emit, "在")
@@ -1123,10 +1150,7 @@ async def headset_turn(sess: Session, text: str, emit) -> None:
     sess.last = now
     # 已经醒着：先把称呼剥掉，别让大模型看见「文竹文竹」这几个字
     if sess.awake:
-        cleaned = text
-        for w in _wake_words():
-            cleaned = cleaned.replace(w, "")
-        cleaned = cleaned.strip(" ，,。.!！?？、~…")
+        cleaned = _strip_leading_wake(text)
         if len(_squash(cleaned)) >= 2:
             text = cleaned
     if len(said) <= 10 and any(w in said for w in _sleep_words()):
