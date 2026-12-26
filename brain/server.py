@@ -493,13 +493,30 @@ async def api_llm_scan():
     for label, url in _ollama_hosts():
         info = {"label": label, "base_url": url, "models": [], "ok": False, "error": ""}
         try:
-            async with httpx.AsyncClient(timeout=5) as cli:
+            async with httpx.AsyncClient(timeout=8) as cli:
                 r = await cli.get(f"{url}/api/tags")
                 r.raise_for_status()
+                models = r.json().get("models", [])
                 info["models"] = [{"name": m.get("name", ""),
                                    "size": round((m.get("size") or 0) / 2 ** 30, 1)}
-                                  for m in r.json().get("models", [])]
+                                  for m in models]
                 info["ok"] = True
+
+                # 顺手问每个模型会不会「调工具」：不会调工具的（如 ui-tars）当不了文竹的大脑，
+                # 选它会直接 400 does not support tools，得在界面上标出来别让她选。
+                async def _cap(m: dict):
+                    nm = m.get("name", "")
+                    try:
+                        rr = await cli.post(f"{url}/api/show", json={"model": nm})
+                        caps = (rr.json() or {}).get("capabilities") or []
+                        return nm, ("tools" in caps)
+                    except Exception:
+                        return nm, None
+
+                pairs = await asyncio.gather(*[_cap(m) for m in models])
+                cmap = dict(pairs)
+                for it in info["models"]:
+                    it["tools"] = cmap.get(it["name"])
         except Exception as exc:
             info["error"] = f"{type(exc).__name__}: {exc}"[:120]
         out.append(info)

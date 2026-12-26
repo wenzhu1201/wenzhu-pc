@@ -1141,18 +1141,23 @@ class App:
             except Exception as exc:  # noqa: BLE001
                 self.post(lambda: self.set_hint(f"扫不到模型：{exc}", BAD))
                 return
-            items, mapping = [], {}
+            items, mapping, skipped = [], {}, []
             for host in data.get("hosts") or []:
                 if not host.get("ok"):
                     continue
                 for m in host.get("models") or []:
+                    # 不支持工具调用的模型当不了大脑（选了就 400 does not support tools），
+                    # 直接不放出来，免得又选错一次
+                    if m.get("tools") is False:
+                        skipped.append(m["name"])
+                        continue
                     disp = f"{host['label']} · {m['name']}  ({m.get('size')}G)"
                     items.append(disp)
                     mapping[disp] = (host["base_url"], m["name"])
-            self.post(lambda: self._models_ok(items, mapping))
+            self.post(lambda: self._models_ok(items, mapping, skipped))
         threading.Thread(target=job, daemon=True).start()
 
-    def _models_ok(self, items: list[str], mapping: dict) -> None:
+    def _models_ok(self, items: list[str], mapping: dict, skipped: list[str] | None = None) -> None:
         self.model_map = mapping
         self.cmb["values"] = items
         cur = (self.state.get("model") or "")
@@ -1171,9 +1176,10 @@ class App:
             self.cmb.set(picked)
         elif items:
             self.cmb.current(0)
+        tail = f"（已隐藏 {len(skipped)} 个不支持工具调用的：{'、'.join(skipped[:3])}）" if skipped else ""
         self.lbl_model_hint.configure(
             text=f"共 {len(items)} 个可用模型。4B 这类小模型工具一多会挑错工具；"
-                 f"点「应用」立刻切过去，不用重启。")
+                 f"点「应用」立刻切过去，不用重启。{tail}")
         self.set_hint(f"模型列表已就绪（{len(items)} 个）", SUB)
 
     def _pick(self) -> tuple[str, str] | None:
