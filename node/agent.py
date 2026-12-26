@@ -386,16 +386,24 @@ def cmd_open(a: dict) -> dict:
             subprocess.Popen([exe], cwd=os.path.dirname(exe) or None)
         except Exception as exc:
             return {"ok": False, "error": f"启动 {exe} 失败：{exc}", "tried": tried + [name]}
-        # 给 GUI 一点起来的时间，再确认进程真的在
+        # 给 GUI 一点起来的时间，再确认它真的出来了
+        fg0 = user32.GetForegroundWindow()
         pname = os.path.basename(exe).lower()
         deadline = time.time() + 6.0
         while time.time() < deadline:
             time.sleep(0.4)
             out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {os.path.basename(exe)}"],
                                  capture_output=True, text=True, timeout=8)
-            if pname in (out.stdout or "").lower():
+            alive = pname in (out.stdout or "").lower()
+            fg1 = user32.GetForegroundWindow()
+            # 商店应用（计算器、设置这类）进程名跟 exe 对不上，用「前台换人了」当出来的证据
+            if alive or (fg1 and fg1 != fg0):
                 # 光起来不够：还得把窗口拽到最前面，不然它会被压在其他窗口后头
-                title = bring_to_front_exe(os.path.basename(exe))
+                title = bring_to_front_exe(os.path.basename(exe)) if alive else ""
+                if not title and fg1 and fg1 != fg0:
+                    buf = ctypes.create_unicode_buffer(512)
+                    user32.GetWindowTextW(fg1, buf, 512)
+                    title = buf.value
                 return {"launched": exe, "ok": True, "exe": exe, "how": "已确认进程在跑",
                         "front": bool(title), "window": title}
         return {"ok": False, "launched": exe, "error": f"{os.path.basename(exe)} 启动了但进程没起来",

@@ -1126,7 +1126,9 @@ async def say_short(emit, text: str) -> None:
 async def headset_turn(sess: Session, text: str, emit) -> None:
     """头显没有按钮、没有输入框：该不该理你、要不要闭嘴，全在这里判断。"""
     now = time.time()
-    keep = float(CFG["agent"].get("awake_timeout", 120))
+    # 「喊完这一声」只给很短的接话窗口：没喊就一句都不处理。
+    # 以前是 120 秒，等于喊一次之后两分钟内说什么它都应，太容易被误触发。
+    keep = float(CFG["agent"].get("awake_timeout", 10))
     if sess.awake and now - sess.last > keep:
         sess.awake = False
         await emit({"type": "wake", "on": False})
@@ -1187,6 +1189,9 @@ async def headset_turn(sess: Session, text: str, emit) -> None:
         await say_short(emit, random.choice(("嗯，好。", "嗯，我看看。", "好，稍等。")))
         await emit({"type": "state", "state": "thinking"})
     await run_and_reply(sess, text, emit)
+    # 一句一授权：这句办完就重新上锁，下回想让它干活，得再叫一遍「文竹文竹」
+    sess.awake = False
+    await emit({"type": "wake", "on": False})
 
 
 
@@ -1256,6 +1261,23 @@ async def api_debug_wake(on: int = 1):
     """调试用：不靠嘴，直接把球点亮 / 关掉（浏览器里访问一下就行）。"""
     await push_clients({"type": "wake", "on": bool(on)})
     return {"ok": True, "wake": bool(on)}
+
+
+@app.get("/api/debug/wake_text")
+async def api_debug_wake_text(text: str = "", sid: str = "debug-wake", token: str = ""):
+    """调试用：把一句话当作「头显听到的」喂进去，看它认不认唤醒、会不会动手。"""
+    if token != CFG["server"]["token"]:
+        return JSONResponse({"ok": False, "error": "token 不对"}, status_code=403)
+    sess = get_session(sid)
+    events: list[dict] = []
+
+    async def emit(p: dict) -> None:
+        events.append(p if isinstance(p, dict) else {"raw": str(p)})
+
+    await headset_turn(sess, text, emit)
+    return {"ok": True, "awake": sess.awake,
+            "events": [{"type": e.get("type"), "text": e.get("text") or e.get("state") or ""}
+                       for e in events]}
 
 
 # ------------------------- 实时桌面（给头显画的那一块） --------------------- #
