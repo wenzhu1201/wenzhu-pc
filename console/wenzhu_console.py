@@ -466,6 +466,12 @@ class App:
         self.root.geometry(f"{w}x{h}+{x}+{y}")
         self.root.minsize(980, 620)
         self.root.resizable(True, True)
+        # 一打开就压在所有窗口最上层（常被别的窗口盖住就找不着了）；顶部有「置顶」可取消
+        try:
+            self.root.attributes("-topmost", True)
+            self.root.after(300, self.root.lift)
+        except Exception:
+            pass
         if os.path.isfile(ICON_PATH):
             try:
                 self.root.iconbitmap(ICON_PATH)
@@ -624,6 +630,11 @@ class App:
         right.pack(side="right")
         btn(right, text="网页版", style="Dark.TButton",
                    command=self.open_web).pack(side="right")
+        self.pin_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(right, text="置顶", variable=self.pin_var, command=self._toggle_pin,
+                       bg=DARK, fg=DARK_SUB, selectcolor=DARK, activebackground=DARK,
+                       activeforeground="#ffffff", bd=0, highlightthickness=0,
+                       font=FONT_S, cursor="hand2").pack(side="right", padx=(0, 10), pady=(1, 0))
 
         # 状态胶囊
         lights = tk.Frame(hero.body, bg=DARK)
@@ -2050,6 +2061,16 @@ class App:
                     return
             self.post(lambda: self.set_hint("受控端没连上，看 node\\node.out.log", WARN))
         threading.Thread(target=job, daemon=True).start()
+
+    def _toggle_pin(self) -> None:
+        try:
+            on = bool(self.pin_var.get())
+            self.root.attributes("-topmost", on)
+            if on:
+                self.root.lift()
+            self.set_hint("已置顶：永远在最上层" if on else "已取消置顶", SUB)
+        except Exception:
+            pass
 
     def open_web(self) -> None:
         import webbrowser
