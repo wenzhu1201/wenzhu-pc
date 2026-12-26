@@ -1,6 +1,6 @@
 # 文竹 PC（电脑端）
 
-**当前版本：1.4**（2026-12-24）：控制台换新外观（深海蓝 + 圆角卡片 + 胶囊按钮），语音识别可选云端接口、可自动扫本机已有模型；新增「语音合成 · 声音」页，能自动检测并一键拉起你自己的 GPT-SoVITS。
+**当前版本：1.4**（2026-12-26）：控制台换新外观（深海蓝 + 圆角卡片 + 胶囊按钮），语音识别可选云端接口、可自动扫本机已有模型；「语音合成 · 声音」页能自动检测并一键拉起你自己的 GPT-SoVITS，**念白只用你自己的声音**（系统女声已移除，没起来就不出声，启动时自动拉起并预热）；大脑日志统一 UTF-8，旧日志也能正确显示。
 
 > 头显端（PICO 里的那颗 3D 小球）在另一个仓库：[**文竹 XR**](https://github.com/wenzhu1201/wenzhu-xr)
 
@@ -32,7 +32,7 @@ copy node\config.example.json  node\config.json
 | `server.token` | 局域网口令，头和受控端都要一致 |
 | `llm.base_url` / `model` | Ollama 地址和模型名，或云端 OpenAI 兼容接口 |
 | `asr.backend` | `whisper` 或 `qwen`，也可以启动后在控制台里点 |
-| `tts.provider` | `edge`（系统声）或 `gptsovits`（自己的声音） |
+| `tts.provider` | 固定 `gptsovits`（只用你自己的声音）。写 `edge` 也会被强制改回来，系统女声已经去掉了 |
 | `tts.gptsovits.dir` | 你自己 GPT-SoVITS 的目录（有 `api_v2.py` 的那层），控制台「自动检测」会自动填 |
 | `tts.gptsovits.ref_audio_path` | 参考干音，留空就用随包的 `voice\prompt.wav` |
 | `llm.ollama_hosts` | 除本机外还想让头显里能选的机器，例如 `[{"label":"3080Ti","base_url":"http://192.168.31.11:11434"}]`。**不给就只列本机** |
@@ -54,7 +54,7 @@ copy node\config.example.json  node\config.json
 - **本机 / 局域网**：扫到哪台电脑上的 Ollama 有哪些模型，点一下换过去
 - **云端 / 自定义 OpenAI**：填 `base_url + 模型名 + API Key`，先探通再保存
 - **语音识别**：三种选法。① 三档预置（faster-whisper small、千问 Qwen3-ASR 0.6B / 1.7B）；② 「扫一遍本机」自动翻你硬盘上的 whisper / 千问模型直接列进下拉框，或「选文件夹…」自己指（whisper 认 `model.bin`，千问认 `config.json` + `*.safetensors`，还能指定跑千问的 `python.exe`）；③ 「云端接口」走任何 OpenAI 兼容的 `/audio/transcriptions`（OpenAI / Groq / 硅基流动 / 自定义地址+模型名+Key），电脑弱也不怕
-- **语音合成 · 声音**：念白不封在 exe 里，而是接你自己那份 GPT-SoVITS。①「自动检测」先看 9880 通不通、再扫本机常见目录找 `api_v2.py`；②「启动服务」用它自带的 `runtime\python.exe` 把 `api_v2.py` 拉起来（等端口就绪才返回）；③「应用」保存地址/目录，顺手探一句；④「试听」当场合成一句话给你听，「改回默认声音」一键退回 edge-tts。参考干音固定用 `voice\prompt.wav`（换谁的电脑都是同一个音源），没有它就用 `config.json` 里的 `ref_audio_path`
+- **语音合成 · 声音**：念白不封在 exe 里，而是接你自己那份 GPT-SoVITS，**只用你自己的声音**。①「自动检测」先看 9880 通不通、再扫本机常见目录找 `api_v2.py`；②「启动服务」用它自带的 `runtime\python.exe` 把 `api_v2.py` 拉起来（等端口就绪才返回）；③「应用」保存地址/目录，顺手探一句；④「试听」当场合成一句话给你听。参考干音固定用 `voice\prompt.wav`（换谁的电脑都是同一个音源），没有它就用 `config.json` 里的 `ref_audio_path`。**没有系统女声兜底**：GPT-SoVITS 没起来就宁可不出声，不会再突然变成别的女声；大脑启动时会先自己尝试拉起服务并预热一句
 - **试一句话**：等于对着头显说话，用来验证整条链路
 - **启停**：启动 / 重启 / 停止大脑，重启本机受控端
 
@@ -82,7 +82,7 @@ runtime\Scripts\python.exe -m PyInstaller --noconfirm --onefile --noconsole ^
 |---|---|---|
 | 对话/决策 | Ollama 任意模型 | 例 `qwen3-vl:4b`，也能接云端 |
 | 语音识别 | 本机 faster-whisper / 千问 Qwen3-ASR，或云端 OpenAI 兼容接口 | 有显卡自动走显卡，没有退 CPU；电脑弱可切云端 |
-| 语音合成 | edge-tts（默认）/ GPT-SoVITS | 想用自己的声音才需要 GPT-SoVITS（几 GB，装在自己电脑上，不进仓库也不封进 exe） |
+| 语音合成 | GPT-SoVITS（唯一音色来源） | 念白只用这一条路（几 GB，装在自己电脑上，不进仓库也不封进 exe）；没起来就没声，不退回系统女声 |
 
 `voice\prompt.wav` 是参考干音（10~20 秒，200 多 KB）：放进安装目录后，不管对方的 GPT-SoVITS 装在哪，念出来都是这个音源。仓库里不放任何人的干音，自己录一段放进去即可。
 
