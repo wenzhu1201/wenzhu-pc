@@ -12,7 +12,7 @@
     "model": "qwen3-vl:4b",
     "api_key": "",
     "temperature": 0.3,
-    "num_ctx": 4096,
+    "num_ctx": 8192,
     "max_steps": 8,
     "timeout": 180,
     "keep_alive": "6h",
