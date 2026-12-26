@@ -1149,12 +1149,24 @@ async def say_short(emit, text: str) -> None:
     await emit({"type": "state", "state": "idle"})
 
 
+async def _auto_sleep(sess: Session, emit, keep: float, t_wake: float) -> None:
+    """喊完「在」之后没人接着说，就把球放下：不记录、不处理，跟小爱一样自己收工。"""
+    await asyncio.sleep(float(keep) + 0.6)
+    if sess.awake and sess.last <= t_wake + 0.05:
+        sess.awake = False
+        try:
+            await emit({"type": "wake", "on": False})
+        except Exception:
+            pass
+        print(f"[wake] {int(keep)} 秒没人接话，自己收工")
+
+
 async def headset_turn(sess: Session, text: str, emit) -> None:
     """头显没有按钮、没有输入框：该不该理你、要不要闭嘴，全在这里判断。"""
     now = time.time()
-    # 「喊完这一声」只给很短的接话窗口：没喊就一句都不处理。
-    # 以前是 120 秒，等于喊一次之后两分钟内说什么它都应，太容易被误触发。
-    keep = float(CFG["agent"].get("awake_timeout", 10))
+    # 两段式（跟小爱同学一样）：先喊一声它答应，然后给你 20 秒说完那句话。
+    # 没喊就一句都不处理、一句都不记（不进历史、不送模型）。
+    keep = float(CFG["agent"].get("awake_timeout", 20))
     if sess.awake and now - sess.last > keep:
         sess.awake = False
         await emit({"type": "wake", "on": False})
@@ -1190,6 +1202,8 @@ async def headset_turn(sess: Session, text: str, emit) -> None:
         else:
             await emit({"type": "asr", "text": "文竹文竹"})
             await say_short(emit, "在")
+            # 说完「在」等它接着说话；一直不说就自己把球放下，别让它亮着像在偷听
+            asyncio.create_task(_auto_sleep(sess, emit, keep, now))
             return
 
     sess.last = now
