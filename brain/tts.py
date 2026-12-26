@@ -1,53 +1,59 @@
-"""语音合成：edge-tts（微软在线，中文自然、免费），失败时退回本地 SAPI。
+"""语音合成：只用她自己的声音。
 
-返回 (bytes, mime) —— mime 是 audio/mpeg 或 audio/wav，头显端直接用 MediaPlayer 放。
+念白锁死在「你自己的声音」这一条路上：文字 POST 给本机 GPT-SoVITS（api_v2.py）的 /tts，
+参考干音固定用配置里那份（换谁的电脑都是这个音源）。不再保留任何别的女声兜底 ——
+合成不出来就宁可不说话，也好过突然换成标准女声。
 """
 from __future__ import annotations
 
-import hashlib
-import pathlib
 import re
-import tempfile
 
 from cfg import CFG
 
 import tts_svc
 
-CACHE = pathlib.Path(__file__).resolve().parent / "tts_cache"
-CACHE.mkdir(exist_ok=True)
-
 _STRIP = re.compile(r"[*#`_>|]+")
 
 
-async def warmup() -> None:
-    """先把参考音色的特征算出来缓存住。
+async def _ensure_service() -> bool:
+    """9880 没开就先试着自己拉起来（GPT-SoVITS 的目录是配好的）。"""
+    import asyncio
 
-    第一次调 GPT-SoVITS 要 40 秒（算参考音频的 hubert 特征 + 编 CUDA kernel），
-    之后一句十来字只要 1 秒左右。所以开机就偷偷跑一句，别让用户替你等这 40 秒。
+    if tts_svc.running():
+        return True
+    d = str((CFG["tts"].get("gptsovits") or {}).get("dir") or "").strip()
+    if not d:
+        return False
+    print("[tts] 9880 没开，正在拉起 GPT-SoVITS…")
+    r = await asyncio.to_thread(tts_svc.start, d, 9880, 180.0)
+    print(f"[tts] 拉起结果：{r.get('detail')}")
+    return tts_svc.running()
+
+
+async def warmup() -> None:
+    """开机就把音色焐热：先把服务拉起来、再念一句，别让用户替你等。
+
+    第一次调 GPT-SoVITS 要三四十秒（算参考音频特征 + 编 CUDA kernel），
+    之后一句十来字只要一两秒。
     """
-    if (CFG["tts"].get("provider") or "edge").lower() != "gptsovits":
-        return
-    if not tts_svc.running():          # 服务没起就别干等 60 秒超时
-        print("[tts] GPT-SoVITS 9880 没开，这次先用默认声音（控制台「语音合成」页可一键拉起）")
-        return
     import time
 
+    if not await _ensure_service():
+        print("[tts] GPT-SoVITS 没起来，这次念白不会有声音（控制台「语音合成」页可一键拉起）")
+        return
     t0 = time.time()
     data, _ = await _gptsovits("你好")
-    print(f"[tts] 音色已就位（{time.time() - t0:.0f}s）：" +
-          ("成功" if data else "没出声，先退回晓晓"))
-async def _gptsovits(text: str) -> tuple[bytes, str]:
-    """让本机的 GPT-SoVITS（api_v2.py）用她自己的音色念。
+    print(f"[tts] 音色已就位（{time.time() - t0:.0f}s）：" + ("成功" if data else "没出声"))
 
-    只需要一段 5~15 秒的参考音频 + 那段话的文字，零样本就能克隆，不用训练。
-    """
+
+async def _gptsovits(text: str) -> tuple[bytes, str]:
+    """让她自己的 GPT-SoVITS 念。只需要一段十几秒干音 + 那段话的文字，零样本就行。"""
     import httpx
 
     c = CFG["tts"].get("gptsovits") or {}
     base = (c.get("base_url") or "http://127.0.0.1:9880").rstrip("/")
     if not tts_svc.running(base):
         return b"", ""
-    # 参考干音：配置里那份没坏就用配置的，没有就用随包带的（换电脑也是同一个音源）
     payload = {
         "text": text,
         "text_lang": c.get("text_lang", "zh"),
@@ -64,7 +70,7 @@ async def _gptsovits(text: str) -> tuple[bytes, str]:
         "speed_factor": float(c.get("speed", 1.05)),
     }
     if not payload["ref_audio_path"]:
-        print("[tts] 还没配参考音频 ref_audio_path")
+        print("[tts] 还没配参考干音 ref_audio_path")
         return b"", ""
     try:
         async with httpx.AsyncClient(timeout=float(c.get("timeout", 60))) as cli:
@@ -81,8 +87,7 @@ async def _gptsovits(text: str) -> tuple[bytes, str]:
 
 def _split_sentences(text: str, min_chars: int = 12, max_parts: int = 3) -> list[str]:
     """按标点切成几段，让 GPT-SoVITS 并行合成——多句回答能省掉一大截等待。"""
-    import re as _re
-    pieces = [p for p in _re.split(r"(?<=[。！？；!?;])", text) if p.strip()]
+    pieces = [p for p in re.split(r"(?<=[。！？；!?;])", text) if p.strip()]
     parts: list[str] = []
     buf = ""
     for p in pieces:
@@ -152,48 +157,8 @@ async def speak(text: str) -> tuple[bytes, str]:
     clean = normalize(text)
     if not clean:
         return b"", ""
-
-    provider = (CFG["tts"].get("provider") or "edge").lower()
-    if provider == "gptsovits":
-        got = await _gptsovits_long(clean)
-        if got[0]:
-            return got
-        print("[tts] 本地克隆音色没出声音，退回晓晓")
-
-    voice = CFG["tts"].get("voice", "zh-CN-XiaoxiaoNeural")
-    rate = CFG["tts"].get("rate", "+0%")
-    key = hashlib.sha1(f"{voice}|{rate}|{clean}".encode()).hexdigest()[:16]
-    hit = CACHE / f"{key}.mp3"
-    if hit.is_file() and hit.stat().st_size > 512:
-        return hit.read_bytes(), "audio/mpeg"
-
-    try:
-        import edge_tts
-        buf = bytearray()
-        comm = edge_tts.Communicate(clean, voice, rate=rate)
-        async for chunk in comm.stream():
-            if chunk["type"] == "audio":
-                buf.extend(chunk["data"])
-        if len(buf) > 512:
-            hit.write_bytes(buf)
-            return bytes(buf), "audio/mpeg"
-    except Exception as exc:
-        print(f"[tts] edge-tts 失败：{exc}")
-
-    # 兜底：本地 SAPI（只在 32/64 位 pywin32 可用时）
-    try:
-        import win32com.client
-        sp = win32com.client.Dispatch("SAPI.SpVoice")
-        stream = win32com.client.Dispatch("SAPI.SpFileStream")
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
-            path = fh.name
-        stream.Open(path, 3, False)
-        sp.AudioOutputStream = stream
-        sp.Speak(clean)
-        stream.Close()
-        data = pathlib.Path(path).read_bytes()
-        pathlib.Path(path).unlink(missing_ok=True)
-        return data, "audio/wav"
-    except Exception as exc:
-        print(f"[tts] 本地 SAPI 也失败：{exc}")
+    got = await _gptsovits_long(clean)
+    if got[0]:
+        return got
+    print("[tts] 你自己的声音没出来：9880 没起 / 参考干音不对 / 服务报错（看上面那行）")
     return b"", ""

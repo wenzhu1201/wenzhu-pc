@@ -43,7 +43,8 @@ _DEFAULT = {
     },
     "tts": {
         "enabled": True,
-        "provider": "edge",           # edge（默认女声，谁都能出声）| gptsovits（接用户自己的 GPT-SoVITS）
+        # 念白只用你自己的声音（GPT-SoVITS + 固定干音），不再提供别的女声
+        "provider": "gptsovits",
         "voice": "zh-CN-XiaoxiaoNeural",
         "rate": "+8%",
         "gptsovits": {
@@ -78,7 +79,10 @@ def load() -> dict:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception as exc:                                  # 配置坏了也要能起来
             print(f"[cfg] config.json 读取失败({exc})，使用默认配置")
-    return _merge(data, json.loads(json.dumps(_DEFAULT)))
+    merged = _merge(data, json.loads(json.dumps(_DEFAULT)))
+    # 念白锁死成用户自己的声音：老 config 里即使写着 edge，也不许再切回系统女声
+    merged.setdefault("tts", {})["provider"] = "gptsovits"
+    return merged
 
 
 CFG = load()

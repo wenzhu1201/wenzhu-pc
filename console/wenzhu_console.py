@@ -842,8 +842,7 @@ class App:
 
         f4 = tk.Frame(tab4, bg=CARD)
         f4.pack(fill="x", pady=(5, 0))
-        btn(f4, text="换成系统女声（不用我的音色）", style="Ghost.TButton",
-            command=self.tts_use_edge).pack(side="right")
+        # 念白只用她自己的声音，这里不再放「换成系统女声」的开关
         self.lbl_tts_hint = tk.Label(f4, text="", bg=CARD, fg=SUB, font=FONT_S,
                                      wraplength=330, justify="left")
         self.lbl_tts_hint.pack(side="left", fill="x", expand=True, padx=(0, 8))
@@ -1768,14 +1767,11 @@ class App:
         self._tts_paint(cur)
 
     def _tts_paint(self, cur: dict) -> None:
-        mine = (cur.get("mode") or "") == "gptsovits"
         alive = bool(cur.get("running"))
-        if mine and alive:
+        if alive:
             state, color = "当前念白：你的声音（9880 已连上）", OK
-        elif mine:
-            state, color = "当前念白：你的声音（9880 没开，先用默认女声）", WARN
         else:
-            state, color = "当前念白：默认女声（换谁的电脑都能出声）", SUB
+            state, color = "当前念白：你的声音（9880 没开，念白这会儿不会有声音）", WARN
         self.lbl_tts_state.configure(text=state, fg=color)
 
         ref = "随包干音" if cur.get("ref_is_bundled") else "它目录里的干音"
@@ -1877,22 +1873,6 @@ class App:
                                              OK if p.get("ok") else WARN)))
         threading.Thread(target=job, daemon=True).start()
 
-    def tts_use_edge(self) -> None:
-        """不想折腾音色服务时的退路：切回系统默认女声，一定出得了声。"""
-        if not self.brain_up:
-            self.set_hint("后台没在跑，先点「启动大脑」", BAD)
-            return
-
-        def job():
-            try:
-                r = http_json("/api/tts", {"provider": "edge"}, timeout=15)
-            except Exception as exc:  # noqa: BLE001
-                self.post(lambda: self.set_hint(f"切换失败：{exc}"[:160], BAD))
-                return
-            self.post(lambda: (self._tts_info_ok({"current": r.get("current") or {}}),
-                               self.set_hint("已换成系统女声；想回你自己的声音，点「应用」", OK)))
-        threading.Thread(target=job, daemon=True).start()
-
     def tts_preview(self) -> None:
         """试听：让后台合成一句，落成临时 wav 直接播，不用打开播放器。"""
         if not self.brain_up:
@@ -1914,9 +1894,8 @@ class App:
                     import winsound
                     winsound.PlaySound(out, winsound.SND_FILENAME | winsound.SND_ASYNC)
                     self.post(lambda: self.set_hint(f"正在播放试听（{len(data)//1024} KB）", OK))
-                else:                       # edge-tts 出的是 mp3，交给系统播放器
-                    os.startfile(out)
-                    self.post(lambda: self.set_hint("试听已保存并打开", OK))
+                else:
+                    self.post(lambda: self.set_hint("合成出来的不是 wav，看看后台日志", WARN))
             except Exception as exc:  # noqa: BLE001
                 self.post(lambda: self.set_hint(f"播放失败：{exc}"[:160], BAD))
         threading.Thread(target=job, daemon=True).start()

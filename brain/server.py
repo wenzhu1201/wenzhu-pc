@@ -3,7 +3,7 @@
 一个进程干四件事：
   1. 当 WebSocket 中枢：等所有 PC 受控端（node）连上来，等头显/网页连上来；
   2. 当大模型网关：在 Ollama（或任何 OpenAI 兼容 API）上跑工具调用循环；
-  3. 当耳朵和嘴：faster-whisper 把语音转文字，edge-tts 把回答转语音；
+  3. 当耳朵和嘴：faster-whisper / 千问 ASR 把语音转文字，本机 GPT-SoVITS 用她自己的声音念回答；
   4. 当网页控制台：浏览器打开 http://<本机IP>:8770 就能文字下指令、看截屏。
 
 启动：  python server.py
@@ -766,7 +766,7 @@ async def api_tts_start(req: Request):
 
 @app.post("/api/tts")
 async def api_tts_apply(req: Request):
-    """保存：音色来源（gptsovits / edge）、服务地址、目录。"""
+    """保存：服务地址、目录、参考干音。念白固定用你自己的声音，没有别的音色可选。"""
     body = await req.json()
     try:
         cur = tts_svc.save(base_url_=body.get("base_url"),
@@ -794,7 +794,7 @@ async def api_tts_preview(req: Request):
     text = (body.get("text") or "你好，我是文竹。今天想让我帮你做点什么？").strip()[:120]
     data, mime = await tts.speak(text)
     if not data:
-        return JSONResponse({"ok": False, "error": "没出声音（服务没起来，或者参考干音不对）"},
+        return JSONResponse({"ok": False, "error": "你自己的声音没出来：GPT-SoVITS（9880）没起来，或参考干音不对"},
                             status_code=500)
     return Response(content=data, media_type=mime)
 

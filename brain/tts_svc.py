@@ -94,10 +94,9 @@ def running(url: str | None = None) -> bool:
 
 def info() -> dict:
     p = prompt_path()
-    provider = str(CFG["tts"].get("provider") or "edge").lower()
     return {
-        "provider": provider,
-        "mode": "gptsovits" if provider == "gptsovits" else "edge",
+        "provider": "gptsovits",
+        "mode": "gptsovits",
         "base_url": base_url(),
         "running": running(),
         "dir": str(c().get("dir") or ""),
@@ -107,7 +106,6 @@ def info() -> dict:
         "ref_is_bundled": p == BUNDLED_PROMPT,
         "ref_audio_mb": round(p.stat().st_size / 1024 / 1024, 2) if p.is_file() else 0.0,
         "prompt_text": prompt_text(),
-        "edge_voice": CFG["tts"].get("voice", "zh-CN-XiaoxiaoNeural"),
         "bundled": str(BUNDLED_PROMPT),
     }
 
@@ -272,7 +270,7 @@ def save(base_url_: str | None = None, dir_path: str | None = None,
         g["prompt_text"] = prompt_text_.strip()
     if provider:
         pv = provider.strip().lower()
-        if pv not in ("gptsovits", "edge"):
-            raise ValueError("音色来源只能是 gptsovits / edge")
-        CFG["tts"]["provider"] = pv
+        if pv != "gptsovits":
+            raise ValueError("念白已经锁成你自己的声音了，不再提供别的女声")
+        CFG["tts"]["provider"] = "gptsovits"
     return info()
