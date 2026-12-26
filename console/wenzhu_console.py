@@ -290,7 +290,16 @@ def find_root() -> str:
 ROOT = find_root()
 BRAIN_DIR = os.path.join(ROOT, "brain")
 NODE_DIR = os.path.join(ROOT, "node")
-RUNTIME_PY = os.path.join(ROOT, "runtime", "Scripts", "python.exe")
+def _runtime_python(root: str) -> str:
+    """便携安装包里 python 直接在 runtime\\ 下；本机开发环境是 venv 的 runtime\\Scripts\\。"""
+    for rel in (("runtime", "python.exe"), ("runtime", "Scripts", "python.exe")):
+        p = os.path.join(root, *rel)
+        if os.path.isfile(p):
+            return p
+    return os.path.join(root, "runtime", "Scripts", "python.exe")
+
+
+RUNTIME_PY = _runtime_python(ROOT)
 CFG_PATH = os.path.join(BRAIN_DIR, "config.json")
 LOG_PATH = os.path.join(BRAIN_DIR, "log", "server.out.log")
 ICON_PATH = os.path.join(ROOT, "dist", "文竹.ico")
@@ -1937,7 +1946,7 @@ class App:
             return
         py = RUNTIME_PY
         if not os.path.isfile(py):
-            self.post(lambda: self.set_hint("找不到 runtime\\Scripts\\python.exe，后台起不来", BAD))
+            self.post(lambda: self.set_hint("找不到内置 python（runtime），后台起不来", BAD))
             return
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         err = os.path.join(BRAIN_DIR, "log", "server.err.log")
@@ -1994,12 +2003,11 @@ class App:
                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
             time.sleep(1)
             if not os.path.isfile(RUNTIME_PY):
-                self.post(lambda: self.set_hint("找不到 runtime python", BAD))
+                self.post(lambda: self.set_hint("找不到内置 python（runtime）", BAD))
                 return
             log = os.path.join(NODE_DIR, "node.out.log")
             with open(log, "ab") as fo:
-                subprocess.Popen([RUNTIME_PY, "-u", "agent.py", "--brain", f"127.0.0.1:{PORT}",
-                                  "--name", "wenzhuhero"],
+                subprocess.Popen([RUNTIME_PY, "-u", "agent.py", "--brain", f"127.0.0.1:{PORT}"],
                                  cwd=NODE_DIR, stdout=fo, stderr=subprocess.STDOUT,
                                  creationflags=CREATE_NO_WINDOW, env=utf8_env())
             for _ in range(15):
