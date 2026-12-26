@@ -354,6 +354,16 @@ def cmd_open(a: dict) -> dict:
     if low.startswith(("http://", "https://", "shell:", "www.")) or os.path.exists(target):
         try:
             os.startfile(target)          # noqa: S606  这是受控端，本来就是替人开东西
+            # 浏览器/资源管理器不会自己抢前台，顺手把落点窗口拽到最前
+            pick = (["msedge.exe", "chrome.exe", "firefox.exe"]
+                    if low.startswith(("http", "www", "shell")) else ["explorer.exe"])
+            live = {(w.get("exe") or "").lower() for w in list_windows()}
+            for nm in pick:
+                if nm in live:
+                    t = bring_to_front_exe(nm, wait=2.0)
+                    if t:
+                        return {"launched": target, "ok": True, "how": "系统默认程序",
+                                "front": True, "window": t}
             return {"launched": target, "ok": True, "how": "系统默认程序"}
         except Exception as exc:
             return {"ok": False, "error": f"打不开 {target}：{exc}"}
@@ -384,7 +394,10 @@ def cmd_open(a: dict) -> dict:
             out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {os.path.basename(exe)}"],
                                  capture_output=True, text=True, timeout=8)
             if pname in (out.stdout or "").lower():
-                return {"launched": exe, "ok": True, "exe": exe, "how": "已确认进程在跑"}
+                # 光起来不够：还得把窗口拽到最前面，不然它会被压在其他窗口后头
+                title = bring_to_front_exe(os.path.basename(exe))
+                return {"launched": exe, "ok": True, "exe": exe, "how": "已确认进程在跑",
+                        "front": bool(title), "window": title}
         return {"ok": False, "launched": exe, "error": f"{os.path.basename(exe)} 启动了但进程没起来",
                 "exe": exe}
 
@@ -515,13 +528,65 @@ def cmd_windows(_a: dict) -> dict:
             "windows": [{"title": w["title"], "exe": w.get("exe", "")} for w in ws[:40]]}
 
 
+def _force_foreground(hwnd: int) -> bool:
+    """把窗口真正拽到最前。Windows 默认不许后台进程抢前台，这里临时把输入队列挂到前台线程上绕过。"""
+    kernel32 = ctypes.windll.kernel32
+    try:
+        user32.ShowWindow(hwnd, 9)          # SW_RESTORE：最小化的还原
+    except Exception:
+        pass
+    fg = user32.GetForegroundWindow()
+    tid_fg = user32.GetWindowThreadProcessId(fg, None)
+    tid_me = kernel32.GetCurrentThreadId()
+    attached = False
+    if tid_fg and tid_me and tid_fg != tid_me:
+        try:
+            attached = bool(user32.AttachThreadInput(tid_me, tid_fg, True))
+        except Exception:
+            attached = False
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+    finally:
+        if attached:
+            try:
+                user32.AttachThreadInput(tid_me, tid_fg, False)
+            except Exception:
+                pass
+    if user32.GetForegroundWindow() != hwnd:
+        try:
+            user32.SwitchToThisWindow(hwnd, True)      # 前台锁还在时的兜底
+        except Exception:
+            pass
+    return user32.GetForegroundWindow() == hwnd
+
+
+def bring_to_front_exe(exe_name: str, wait: float = 4.0, title_hint: str = "") -> str:
+    """刚打开的程序把它的窗口提到最前，返回窗口标题（没找到返回空串）。"""
+    want = (exe_name or "").lower().strip()
+    if not want:
+        return ""
+    end = time.time() + wait
+    while time.time() < end:
+        hits = [w for w in list_windows() if (w.get("exe") or "").lower() == want]
+        if title_hint:
+            prefer = [w for w in hits if title_hint.lower() in (w.get("title") or "").lower()]
+            hits = prefer or hits
+        for w in hits:
+            if _force_foreground(w["hwnd"]):
+                return w.get("title") or ""
+        time.sleep(0.3)
+    return ""
+
+
 def cmd_focus(a: dict) -> dict:
     hwnd = find_window(a.get("title", ""))
     if not hwnd:
         return {"error": "没找到这个窗口"}
-    user32.ShowWindow(hwnd, 9)          # SW_RESTORE
-    user32.SetForegroundWindow(hwnd)
-    return {"focused": a.get("title")}
+    ok = _force_foreground(hwnd)
+    return {"focused": a.get("title"), "front": ok}
 
 
 def cmd_close_window(a: dict) -> dict:
