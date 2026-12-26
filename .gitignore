@@ -21,7 +21,10 @@ node/*.tmp
 
 # 虚拟环境与打包产物
 runtime/
-build/
+build/*
+!build/*.spec
+!build/*.iss
+!build/PACKAGING.md
 dist/
 
 # 系统
@@ -31,3 +34,4 @@ desktop.ini
 
 # 运行时数据
 brain/notes.json
+
