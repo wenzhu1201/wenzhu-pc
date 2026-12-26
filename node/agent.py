@@ -5,7 +5,7 @@
 
 用法：
     python agent.py                 # 自动发现大脑 / 读 config.json
-    python agent.py --brain 192.168.1.10
+    python agent.py --brain 192.168.31.160
     python agent.py --name 主力机
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ import uuid
 HERE = pathlib.Path(__file__).resolve().parent
 CFG_PATH = HERE / "config.json"
 
-DEFAULT_CFG = {"token": "wenzhu-lan-token", "brain": "", "name": "", "port": 8770}
+DEFAULT_CFG = {"token": "wenzhu-lan-8770", "brain": "", "name": "", "port": 8770}
 
 
 def load_cfg() -> dict:
@@ -742,7 +742,7 @@ async def run(brain: str) -> None:
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--brain", help="大脑地址，如 192.168.1.10:8770；不填就自动发现")
+    ap.add_argument("--brain", help="大脑地址，如 192.168.31.160:8770；不填就自动发现")
     ap.add_argument("--name", help="这台电脑在对话里叫什么，如 主力机")
     args = ap.parse_args()
     if args.name:
