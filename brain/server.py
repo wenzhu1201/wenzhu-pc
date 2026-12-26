@@ -1027,27 +1027,30 @@ def _squash(text: str) -> str:
 
 
 def _wake_words() -> tuple[str, ...]:
-    base = list(CFG["agent"].get("wake_words") or ["文竹"])
-    # whisper 对两字人名同音误识很常见，这些一并算叫到了
+    """唤醒词是产品设定：就叫「文竹」，所有人都一样，不跟 config 走。
+
+    头显那边的关键词模型也把「文竹文竹」写死在 assets/kws/keywords.txt 里，
+    两端保持同一个词，用户不用配、也没法配。
+    """
+    base = ["文竹"]
+    # whisper 对两字人名同音误识很常见，这些一并算叫到了（识别容错，不是"可自定义"）
     extra = ["问竹", "闻竹", "蚊竹", "温竹", "文珠", "文主", "文柱", "稳竹",
              "文助", "文章", "wenzhu", "wenzu", "wenzhur", "wenju"]
     return tuple(dict.fromkeys([w for w in base if w] + extra))
 
 
 def _wake_repeat() -> int:
-    """要连着叫几遍才醒。2 = 「文竹，文竹」这种双词唤醒。"""
-    try:
-        return max(1, int(CFG["agent"].get("wake_repeat", 2)))
-    except Exception:
-        return 2
+    """要连着叫几遍才醒：固定 2，也就是「文竹，文竹」。产品设定，不跟 config 走。"""
+    return 2
 
 
 def _wake_gap() -> float:
-    """两遍之间最多隔多久还算同一次唤醒（说得慢、中间顿一下都算）。"""
-    try:
-        return float(CFG["agent"].get("wake_gap", 8.0))
-    except Exception:
-        return 8.0
+    """两遍「文竹」之间最多隔多久还算同一次唤醒：固定 8 秒。
+
+    说得慢、中间顿一下都算；这个也是产品设定，不跟 config 走
+    （以前 config 里写 0 的时候，分开说两遍就唤不醒）。
+    """
+    return 8.0
 
 
 def _count_wake(said: str) -> int:
