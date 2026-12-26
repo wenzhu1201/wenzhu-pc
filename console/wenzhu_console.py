@@ -317,7 +317,25 @@ CFG = load_cfg()
 SRV = CFG.get("server") or {}
 PORT = int(SRV.get("port") or 8770)
 TOKEN = SRV.get("token") or "wenzhu-lan-8770"
-BASE = f"http://127.0.0.1:{PORT}"
+
+
+def _brain_arg() -> str:
+    """--brain 192.168.31.160:8770 或环境变量 WZ_BRAIN，都优先于本地。
+    另一台电脑上只放这个控制台当"看板和遥控器"，大脑留在主机器上。"""
+    arg = ""
+    for i, a in enumerate(sys.argv):
+        if a == "--brain" and i + 1 < len(sys.argv):
+            arg = sys.argv[i + 1]
+        elif a.startswith("--brain="):
+            arg = a.split("=", 1)[1]
+    arg = (arg or os.environ.get("WZ_BRAIN") or "").strip()
+    if arg and "://" not in arg:
+        arg = "http://" + arg
+    return arg.rstrip("/")
+
+
+BASE = _brain_arg() or f"http://127.0.0.1:{PORT}"
+REMOTE = not BASE.startswith(("http://127.0.0.1", "http://localhost"))
 
 
 def asr_is_path(s: str) -> bool:
@@ -437,7 +455,8 @@ def main() -> None:
 class App:
     def __init__(self) -> None:
         self.root = tk.Tk()
-        self.root.title(APP_TITLE)
+        self.root.title(APP_TITLE if not REMOTE else
+                        f"{APP_TITLE} · 连 {BASE.replace('http://', '')}")
         self.root.configure(bg=BG)
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         w = max(1000, min(1300, sw - 90))
@@ -1940,6 +1959,9 @@ class App:
 
     # ---------------------------- 启停 ---------------------------------- #
     def start_brain(self) -> None:
+        if REMOTE:
+            self.post(lambda: self.set_hint(f"大脑在 {BASE} 那台电脑上跑，这里只负责看和用", SUB))
+            return
         if port_open():
             self.post(lambda: self.set_hint("大脑本来就在跑", SUB))
             self.post(self.refresh_state)
@@ -1972,6 +1994,9 @@ class App:
         self.post(lambda: self.set_hint("后台没起来，看下面日志 / brain\\log\\server.err.log", BAD))
 
     def stop_brain(self) -> None:
+        if REMOTE:
+            self.post(lambda: self.set_hint(f"大脑在 {BASE} 那台电脑上跑，要停请到那台机器上操作", SUB))
+            return
         self.post(lambda: self.set_hint("正在停后台…", WARN))
         try:
             http_json(f"/api/shutdown?token={TOKEN}", body={}, timeout=5)
@@ -1995,6 +2020,9 @@ class App:
         self.start_brain()
 
     def restart_node(self) -> None:
+        if REMOTE:
+            self.post(lambda: self.set_hint("这里连的是别处的大脑；本机受控端请在计划任务 LanAgentNode 里重启", SUB))
+            return
         self.set_hint("正在重启本机受控端…", WARN)
 
         def job():

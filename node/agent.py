@@ -254,7 +254,14 @@ APPS: dict[str, list[str]] = {
     "演示": ["wpp", "powerpnt"],
     "幻灯片": ["wpp", "powerpnt"],
     "pdf": ["wpspdf"],
-    "浏览器": ["chrome", "msedge", "firefox"],
+    "浏览器": ["msedge", "chrome", "firefox"],
+    "browser": ["msedge", "chrome", "firefox"],
+    "网页": ["msedge", "chrome", "firefox"],
+    "edge": ["msedge", "chrome"],
+    "msedge": ["msedge", "chrome"],
+    "chrome": ["msedge", "chrome"],
+    "谷歌": ["msedge", "chrome"],
+    "firefox": ["firefox", "msedge"],
     "记事本": ["notepad"],
     "计算器": ["calc"],
     "画图": ["mspaint"],
@@ -274,28 +281,65 @@ _COMMON_DIRS = [
 
 
 def _which(name: str) -> str:
-    """在 PATH / Office 安装路径 / WPS 用户目录里找一个可执行文件。"""
+    """在 PATH / Office、WPS、浏览器安装路径里找一个可执行文件。"""
     if not name:
         return ""
     if os.path.sep in name or name.lower().endswith(".exe"):
         if os.path.exists(name):
             return name
         name = os.path.basename(name)
+    exe = name if name.lower().endswith(".exe") else name + ".exe"
     for d in os.environ.get("PATH", "").split(os.pathsep):
-        p = os.path.join(d, name if name.lower().endswith(".exe") else name + ".exe")
+        p = os.path.join(d, exe)
         if os.path.exists(p):
             return p
     cands = []
     for d in _COMMON_DIRS:
-        cands.append(os.path.join(d, name + ".exe"))
+        cands.append(os.path.join(d, exe))
+    # 浏览器这类装在 Program Files\<厂商>\<产品>\Application 下面的，逐层探一层
+    for base in (r"C:\Program Files", r"C:\Program Files (x86)",
+                 os.environ.get("LOCALAPPDATA", "") + r"\Programs"):
+        if not base or not os.path.isdir(base):
+            continue
+        cands.append(os.path.join(base, exe))
+        try:
+            for vendor in os.listdir(base):
+                vd = os.path.join(base, vendor)
+                if not os.path.isdir(vd):
+                    continue
+                for sub in ("Application", "Bin", "bin"):
+                    cands.append(os.path.join(vd, sub, exe))
+                try:
+                    for prod in os.listdir(vd)[:40]:
+                        pd = os.path.join(vd, prod)
+                        if os.path.isdir(pd):
+                            cands.append(os.path.join(pd, "Application", exe))
+                except OSError:
+                    pass
+        except OSError:
+            pass
+    # 注册表里登记的安装路径（App Paths 最权威）
+    try:
+        import winreg
+        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + exe
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    p = winreg.QueryValue(k, None)
+                    if p and os.path.exists(p):
+                        return p
+            except OSError:
+                pass
+    except Exception:
+        pass
     local = os.environ.get("LOCALAPPDATA", "")
     if local:
         wps = os.path.join(local, "Kingsoft", "WPS Office")
         if os.path.isdir(wps):
             for ver in sorted(os.listdir(wps), reverse=True):
-                cands.append(os.path.join(wps, ver, "office6", name + ".exe"))
+                cands.append(os.path.join(wps, ver, "office6", exe))
     for p in cands:
-        if os.path.exists(p):
+        if p and os.path.exists(p):
             return p
     return ""
 

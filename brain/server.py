@@ -238,15 +238,18 @@ class Agent:
                              "tool_calls": resp["tool_calls"]})
                 sess.add("assistant", resp["content"] or "", tool_calls=resp["tool_calls"])
                 for tc in resp["tool_calls"]:
+                    print(f"[tool] {tc['name']} {json.dumps(tc['args'], ensure_ascii=False)[:200]}")
                     result = await self.dispatcher.run(tc["name"], tc["args"])
                     blob = json.dumps(result, ensure_ascii=False)
                     if len(blob) > 3000:
                         blob = blob[:3000] + '…(截断)'
+                    print(f"[tool] 结果 {blob[:200]}")
                     msgs.append({"role": "tool", "tool_call_id": tc["id"], "content": blob})
                     sess.add("tool", blob, tool_call_id=tc["id"])
                 continue
 
             answer = resp["content"] or "嗯……我没想好怎么回。"
+            print(f"[llm] 回：{answer[:80]}")
             sess.add("assistant", answer)
             return answer
 
@@ -1165,6 +1168,7 @@ async def headset_turn(sess: Session, text: str, emit) -> None:
 
     await emit({"type": "asr", "text": text})
     await emit({"type": "state", "state": "thinking"})
+    print(f"[turn] 交给模型：「{text}」")
     # 先吭一声，别让她对着一个没动静的球干等三五秒
     if CFG["agent"].get("fillers", True):
         await say_short(emit, random.choice(("嗯，好。", "嗯，我看看。", "好，稍等。")))
