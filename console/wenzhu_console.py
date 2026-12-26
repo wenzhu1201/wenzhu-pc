@@ -842,7 +842,7 @@ class App:
 
         f4 = tk.Frame(tab4, bg=CARD)
         f4.pack(fill="x", pady=(5, 0))
-        btn(f4, text="改回默认声音", style="Ghost.TButton",
+        btn(f4, text="换成系统女声（不用我的音色）", style="Ghost.TButton",
             command=self.tts_use_edge).pack(side="right")
         self.lbl_tts_hint = tk.Label(f4, text="", bg=CARD, fg=SUB, font=FONT_S,
                                      wraplength=330, justify="left")
@@ -1890,7 +1890,7 @@ class App:
                 self.post(lambda: self.set_hint(f"切换失败：{exc}"[:160], BAD))
                 return
             self.post(lambda: (self._tts_info_ok({"current": r.get("current") or {}}),
-                               self.set_hint("已改回默认女声", OK)))
+                               self.set_hint("已换成系统女声；想回你自己的声音，点「应用」", OK)))
         threading.Thread(target=job, daemon=True).start()
 
     def tts_preview(self) -> None:
